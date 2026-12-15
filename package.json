@@ -1,0 +1,21 @@
+{
+  "name": "leafdeck",
+  "private": true,
+  "license": "MIT",
+  "repository": "github:arozwalak/leafdeck",
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "tsc --noEmit",
+    "start": "node --watch src/main.ts",
+    "snapshot": "node src/snapshot-main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "ts-fsrs": "^6.0.1"
+  }
+}

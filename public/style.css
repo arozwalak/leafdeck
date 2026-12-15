@@ -1,0 +1,55 @@
+body{margin:0;padding:max(env(safe-area-inset-top),14px) max(env(safe-area-inset-right),14px) 14px max(env(safe-area-inset-left),14px);background:#e8e6df;color:#161614;font:16px/1.5 Georgia,serif}
+h1{font-size:1.5rem}
+#trees{display:flex;flex-wrap:wrap;gap:8px}
+.treepair{display:flex}
+.treepair button+button{border-left:0}
+#trees button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:8px 14px;cursor:pointer}
+#outline{margin-top:16px}
+#outline ul{padding-left:20px}
+.empty{color:#6d6a61}
+.count{color:#6d6a61;font-variant:small-caps}
+.review{list-style:none;padding-left:0}
+.review li{border-top:1px solid #a9a69c;padding:12px 0}
+.grades{display:flex;gap:8px;margin-top:8px}
+.grades button{flex:1;max-width:120px;border:1px solid #161614;background:none;color:inherit;font:inherit;padding:8px 0;cursor:pointer}
+
+/* One-card review: full-screen book page. */
+body.reviewing h1{display:none}
+body.reviewing{padding:0}
+.page{display:flex;flex-direction:column;min-height:100dvh;box-sizing:border-box;padding:max(env(safe-area-inset-top),12px) max(env(safe-area-inset-right),16px) max(env(safe-area-inset-bottom),12px) max(env(safe-area-inset-left),16px)}
+.head{display:flex;align-items:center;gap:4px;color:#6d6a61;font-variant:small-caps;border-bottom:1px solid #a9a69c;padding-bottom:8px}
+.head .back{border:0;background:none;color:inherit;font:inherit;font-size:2.2rem;line-height:1;cursor:pointer;min-width:48px;min-height:44px;padding:0 8px 0 0;text-align:left}
+.head .tree{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head .count{margin:0;white-space:nowrap}
+.body{flex:1;overflow-y:auto;padding:20px 0}
+.prompt{font-size:1.6rem;line-height:1.3;margin:8px 0 20px}
+.answer{font-size:1.2rem;border-top:1px solid #a9a69c;padding-top:16px;white-space:pre-wrap}
+.done{margin:auto;color:#6d6a61}
+.page .grades{margin:0;gap:8px}
+.page .grades button{flex:1;max-width:none;padding:14px 0;text-transform:capitalize}
+body.reviewing #outline{margin-top:0}
+.startover{margin-top:20px;border:0;background:none;color:#6d6a61;font:inherit;font-variant:small-caps;text-decoration:underline;cursor:pointer;padding:12px 0}
+.notice{margin:8px 0 0;color:#6d6a61}
+.notice .undo{border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;padding:8px 4px}
+.warn{margin:0 0 12px;padding:8px 10px;border:1px solid #8a3b2e;color:#8a3b2e}
+.editor .row{display:flex;align-items:center;gap:4px;border-bottom:1px solid #d6d3c8}
+.editor .row .text{flex:1;padding:10px 0}
+.editor .tool{border:0;background:none;color:inherit;font:inherit;font-size:1.3rem;min-width:44px;min-height:44px;cursor:pointer}
+.editor .tool.wide{width:100%;text-align:left;margin-top:8px;font-size:1rem}
+.editor .edit{display:flex;gap:6px;padding:8px 0}
+.editor .edit input{flex:1;min-width:0;font:inherit;font-size:16px;padding:10px;border:1px solid #161614;background:none;color:inherit}
+.editor .edit button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:0 12px;min-height:44px;cursor:pointer}
+.trail{margin:0 0 4px;color:#6d6a61;font-size:.9rem}
+.options{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.option{display:flex;gap:12px;align-items:flex-start;text-align:left;border:1px solid #161614;background:none;color:#161614;font:inherit;padding:12px;min-height:44px;cursor:pointer}
+.option .sign{min-width:1.2em;font-weight:bold}
+.option:disabled{cursor:default;border-color:#a9a69c}
+.option.right{border-width:3px;border-color:#161614}
+.option.wrong{border-style:dashed;border-color:#8a3b2e;color:#8a3b2e}
+.flagform{display:flex;gap:6px;margin:8px 0}
+.flagform input{flex:1;min-width:0;font:inherit;font-size:16px;padding:10px;border:1px solid #161614;background:none;color:inherit}
+.flagform button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:0 12px;min-height:44px;cursor:pointer}
+.learnmore{padding:16px 0}
+.learnmore button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:12px 16px;min-height:44px;cursor:pointer}
+.primertext{font-size:1.2rem;white-space:pre-wrap;margin:0}
+.explain{color:#6d6a61;white-space:pre-wrap;margin-top:12px}

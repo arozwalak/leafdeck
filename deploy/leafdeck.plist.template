@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.leafdeck.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>src/main.ts</string>
+  </array>
+  <key>WorkingDirectory</key><string>__REPO__</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/leafdeck.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/leafdeck.err.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PORT</key><string>8790</string>
+    <key>LEAFDECK_VAULT</key><string>__VAULT__</string>
+    <!-- 127.0.0.1 keeps the app local. Use 0.0.0.0 only behind a tunnel or proxy that adds login. -->
+    <key>LEAFDECK_HOST</key><string>127.0.0.1</string>
+  </dict>
+</dict>
+</plist>
