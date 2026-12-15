@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readSnapshotConfig } from "../src/core/snapshot-config.ts";
-import { ConfigError } from "../src/core/vault-config.ts";
+import { ConfigError } from "../src/core/config-error.ts";
 
 test("host and directory come from LEAFDECK_SNAPSHOT_HOST and LEAFDECK_SNAPSHOT_DIR, trimmed", () => {
   assert.deepEqual(readSnapshotConfig({ LEAFDECK_SNAPSHOT_HOST: " backup-box ", LEAFDECK_SNAPSHOT_DIR: " /srv/leafdeck " }), { host: "backup-box", dir: "/srv/leafdeck" });

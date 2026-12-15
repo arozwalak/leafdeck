@@ -2,6 +2,13 @@
 
 A spaced-repetition review app over Obsidian outline trees. You write facts as nested bullets in your vault. Leafdeck schedules them with FSRS, shows one card at a time, and can write quiz questions and short "before you answer" texts with an AI model.
 
+<p>
+  <img src="docs/screenshots/card.png" alt="A card shows the question: the branch text" width="260">
+  <img src="docs/screenshots/answer.png" alt="The same card after Show, with the leaf text and four grade buttons" width="260">
+</p>
+
+A card shows the branch path as the question. Press Show to see the leaf, then grade it Again, Hard, Good or Easy. (The sample leaves are made-up JavaScript facts.)
+
 ## Setup
 
 You need Node 26 or newer and an Obsidian vault. Leafdeck keeps your trees as plain markdown files inside the vault, so Obsidian stays the place where you write.
@@ -9,11 +16,20 @@ You need Node 26 or newer and an Obsidian vault. Leafdeck keeps your trees as pl
 ```sh
 git clone https://github.com/arozwalak/leafdeck.git && cd leafdeck
 npm install
+cp .env.example .env                           # then set LEAFDECK_VAULT in .env
 mkdir "/path/to/your/vault/Leafdeck"          # the folder for your trees
-LEAFDECK_VAULT="/path/to/your/vault" npm start
+npm start
 ```
 
-Open http://127.0.0.1:8787. Each `.md` file in `<vault>/Leafdeck/` is one tree: a `# Title` line, then nested `- bullets`. A bullet with no children is a leaf (one card); a bullet with children is a branch (its text is the question for the leaves below it). The app adds block ids (`^ld-...`) to the bullets on first read.
+Open http://127.0.0.1:8787. Each `.md` file in `<vault>/Leafdeck/` is one tree: a `# Title` line, then nested `- bullets`. A bullet with no children is a leaf (one card); a bullet with children is a branch (its text is the question for the leaves below it). The app adds a block id (`^ld-...`) to each bullet the first time it reads a tree file that has been unchanged for 30 seconds. Until then the bullets are not in the queue, so a brand-new file shows "Nothing due" for half a minute. The id is what keeps a leaf's review history when you move or reword it.
+
+## Settings
+
+Leafdeck has no settings screen and no config file of its own. Every setting is an environment variable. Three ways to set them:
+
+- **`.env` file** in the repo folder (easiest). Copy `.env.example` to `.env` and edit it. `npm start` and `npm run snapshot` read it. `.env` is git-ignored, so your paths stay private.
+- **The shell**: `LEAFDECK_VAULT=... npm start`. A variable set in the shell wins over `.env`.
+- **A launchd service** (macOS): the `EnvironmentVariables` of the plist. See [deploy/README.md](deploy/README.md). A service started with plain `node src/main.ts` does not read `.env`.
 
 If a setting is missing or wrong, the app stops with a message that says what to set. It never guesses a folder.
 
@@ -26,6 +42,12 @@ If a setting is missing or wrong, the app stops with a message that says what to
 | `LEAFDECK_HOST` | Address to bind. Use `0.0.0.0` only behind a tunnel or proxy that adds login. | `127.0.0.1` |
 | `LEAFDECK_DB` | SQLite file with your review history. | `~/.local/share/leafdeck/review-log.db` |
 | `LEAFDECK_NEW_PER_DAY` | New leaves that enter the queue each day. | `10` |
+| `LEAFDECK_PROVIDER` | AI backend for questions and priming: `ollama` or `claude`. | `ollama` |
+| `LEAFDECK_OLLAMA_URL`, `LEAFDECK_MODEL` | Ollama server and model. `LEAFDECK_MODEL` also sets the Claude model. | `http://localhost:11434`, `glm-5.3-flash:cloud` (Claude: `claude-haiku-5-5`) |
+| `ANTHROPIC_API_KEY` | API key, needed when `LEAFDECK_PROVIDER=claude`. Keep it in `.env` or the shell, never in the repo. | none |
+| `LEAFDECK_PRIMING`, `LEAFDECK_PRIMING_DAYS` | `off` disables priming. Days between showings of one leaf. | on, `7` |
+| `LEAFDECK_TYPES_FILE` | Note with custom question types. | `<trees folder>/_config/question-types.md` |
+| `LEAFDECK_SNAPSHOT_HOST`, `LEAFDECK_SNAPSHOT_DIR`, `LEAFDECK_BACKUP_STATUS` | Optional backup job (see deploy/README.md). | none |
 
 AI questions and priming text need an [Ollama](https://ollama.com) server on the same machine, signed in for cloud models (`LEAFDECK_OLLAMA_URL`, `LEAFDECK_MODEL`). Without it, cards show as plain recall cards. **The text of a leaf and its ancestor bullets is sent to that model.**
 

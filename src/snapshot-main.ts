@@ -7,7 +7,7 @@ import { SqliteSnapshotSource } from "./adapters/sqlite/sqlite-snapshot-source.t
 import { SshSnapshotTarget } from "./adapters/ssh/ssh-snapshot-target.ts";
 import { SnapshotJob } from "./core/snapshot-job.ts";
 import { readSnapshotConfig } from "./core/snapshot-config.ts";
-import { ConfigError, formatConfigError } from "./core/vault-config.ts";
+import { stopOnConfigError } from "./stop-on-config-error.ts";
 
 /**
  * Composition root of the backup job: one run, then exit. launchd starts it
@@ -15,7 +15,7 @@ import { ConfigError, formatConfigError } from "./core/vault-config.ts";
  */
 
 const dbPath = process.env["LEAFDECK_DB"] ?? join(homedir(), ".local", "share", "leafdeck", "review-log.db");
-const { host, dir } = findTarget();
+const { host, dir } = stopOnConfigError(() => readSnapshotConfig(process.env));
 
 const statusPath = process.env["LEAFDECK_BACKUP_STATUS"] ?? join(dirname(dbPath), "last-snapshot");
 
@@ -34,14 +34,3 @@ job.run(new Date()).then(
     process.exitCode = 1;
   },
 );
-
-/** The backup target. A missing setting stops the job with a message that says how to fix it. */
-function findTarget(): { host: string; dir: string } {
-  try {
-    return readSnapshotConfig(process.env);
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    console.error(formatConfigError(error));
-    process.exit(1);
-  }
-}

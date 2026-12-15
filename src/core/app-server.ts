@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Grade, ReviewLog } from "../ports/review-log.ts";
 import type { BackupStatus } from "../ports/backup-status.ts";
 import { backupHealth } from "./backup-health.ts";
+import type { ProviderKind } from "./provider-config.ts";
 import { VaultEditError, type TreeEditor } from "../ports/tree-editor.ts";
 import type { ReviewQueue, Stage } from "./review-queue.ts";
 import type { PrimingService } from "./priming-service.ts";
@@ -37,6 +38,8 @@ export interface AppServerOptions {
   questions: QuestionDesk;
   /** Picks, writes and flags priming text. Injected at the composition root. */
   priming: PrimingDesk;
+  /** Which AI provider and model answer. Shown by GET /api/provider; only these two fields are served. */
+  ai: { provider: ProviderKind; model: string };
 }
 
 const GRADES: Readonly<Record<Grade, true>> = { again: true, hard: true, good: true, easy: true };
@@ -143,6 +146,10 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
 
   if (method === "GET" && path === "/api/trees") {
     await replyJson(res, Promise.resolve(options.store.listTrees()));
+    return true;
+  }
+  if (method === "GET" && path === "/api/provider") {
+    await replyJson(res, Promise.resolve({ provider: options.ai.provider, model: options.ai.model }));
     return true;
   }
   if (method === "GET" && path === "/api/backup") {

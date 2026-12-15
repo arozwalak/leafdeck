@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ConfigError, formatConfigError, readVaultConfig } from "../src/core/vault-config.ts";
+import { ConfigError } from "../src/core/config-error.ts";
+import { readVaultConfig } from "../src/core/vault-config.ts";
 
 /** Folders that "exist" in a test: the check is injected, so no disk is touched. */
 const folders = (...paths: string[]) => ({ isDirectory: (path: string) => paths.includes(path), home: "/tmp/reader" });
@@ -73,8 +74,4 @@ test("an empty value counts as not set", () => {
   const probe = folders("/vaults/notes", "/vaults/notes/Leafdeck");
   assert.equal(readVaultConfig({ LEAFDECK_TREES: "", LEAFDECK_VAULT: "/vaults/notes", LEAFDECK_TREES_FOLDER: " " }, probe), "/vaults/notes/Leafdeck");
   assert.match(failure({ LEAFDECK_VAULT: "  ", LEAFDECK_TREES: "" }, probe).fact, /no vault/i);
-});
-
-test("formatConfigError prints What, Why and Fix on separate lines", () => {
-  assert.equal(formatConfigError(new ConfigError("A is wrong.", "B matters.", "Do C.")), "leafdeck cannot start.\n  What: A is wrong.\n  Why:  B matters.\n  Fix:  Do C.");
 });

@@ -6,6 +6,7 @@ import process from "node:process";
 import { FileVaultStore } from "./adapters/files/file-vault-store.ts";
 import { FileBackupStatus } from "./adapters/files/file-backup-status.ts";
 import { FileQuestionTypeSource } from "./adapters/files/file-question-type-source.ts";
+import { ClaudeProvider } from "./adapters/claude/claude-provider.ts";
 import { OllamaProvider } from "./adapters/ollama/ollama-provider.ts";
 import { SqlitePrimingStore } from "./adapters/sqlite/sqlite-priming-store.ts";
 import { SqliteQuestionStore } from "./adapters/sqlite/sqlite-question-store.ts";
@@ -17,7 +18,10 @@ import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
 import { ReviewQueue } from "./core/review-queue.ts";
 import { startAppServer } from "./core/app-server.ts";
-import { ConfigError, formatConfigError, readVaultConfig } from "./core/vault-config.ts";
+import { readProviderConfig, type ProviderConfig } from "./core/provider-config.ts";
+import type { Provider } from "./ports/provider.ts";
+import { readVaultConfig } from "./core/vault-config.ts";
+import { stopOnConfigError } from "./stop-on-config-error.ts";
 
 /**
  * Composition root: the one place that reads the environment and wires
@@ -42,11 +46,9 @@ const requested = Number(process.env["LEAFDECK_NEW_PER_DAY"] ?? 10);
 const newPerDay = Number.isInteger(requested) && requested >= 0 ? requested : 10;
 const queue = new ReviewQueue(store, log, new FsrsScheduler(), { newPerDay });
 const backup = new FileBackupStatus({ path: process.env["LEAFDECK_BACKUP_STATUS"] ?? join(dirname(dbPath), "last-snapshot") });
-// The signed-in Ollama on this machine serves the cloud model, so the app holds no API key.
-const provider = new OllamaProvider({
-  baseUrl: process.env["LEAFDECK_OLLAMA_URL"] ?? "http://localhost:11434",
-  model: process.env["LEAFDECK_MODEL"] ?? "glm-5.3-flash:cloud",
-});
+// LEAFDECK_PROVIDER picks the AI backend. A signed-in local Ollama serves cloud models without a key here.
+const providerConfig = stopOnConfigError(() => readProviderConfig(process.env));
+const provider = buildProvider(providerConfig);
 // The custom question types live in a note in the vault, in a subfolder the tree list ignores.
 const types = new FileQuestionTypeSource({ path: process.env["LEAFDECK_TYPES_FILE"] ?? join(treesDir, "_config", "question-types.md") });
 const questions = new QuestionService({ vault: store, store: new SqliteQuestionStore({ path: dbPath }), provider, types });
@@ -59,26 +61,27 @@ const priming = new PrimingService({
   writer: new AiPrimingWriter(provider),
   config: readPrimingConfig(process.env),
 });
-const server = startAppServer({ root: publicDir, port, host, store, queue, log, backup, editor: store, questions, priming });
+const server = startAppServer({ root: publicDir, port, host, store, queue, log, backup, editor: store, questions, priming, ai: { provider: providerConfig.kind, model: providerConfig.model } });
 
 server.ready.then(() => {
-  console.log(`leafdeck on ${server.url} (trees: ${treesDir}, db: ${dbPath})`);
+  console.log(`leafdeck on ${server.url} (trees: ${treesDir}, db: ${dbPath}, ai: ${providerConfig.kind} ${providerConfig.model})`);
 });
 
-/** The folder with the tree files. A missing or wrong setting stops the start with a message that says how to fix it. */
+/** The adapter for the chosen provider. */
+function buildProvider(config: ProviderConfig): Provider {
+  return config.kind === "claude"
+    ? new ClaudeProvider({ apiKey: config.apiKey, model: config.model })
+    : new OllamaProvider({ baseUrl: config.baseUrl, model: config.model });
+}
+
+/** The folder with the tree files. */
 function findTreesDir(): string {
-  try {
-    const isDirectory = (path: string): boolean => {
-      try {
-        return statSync(path).isDirectory();
-      } catch {
-        return false;
-      }
-    };
-    return readVaultConfig(process.env, { isDirectory, home: homedir() });
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    console.error(formatConfigError(error));
-    process.exit(1);
-  }
+  const isDirectory = (path: string): boolean => {
+    try {
+      return statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  return stopOnConfigError(() => readVaultConfig(process.env, { isDirectory, home: homedir() }));
 }

@@ -1,5 +1,7 @@
 import { isAbsolute, join } from "node:path";
 
+import { ConfigError, readSetting } from "./config-error.ts";
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** What the reader needs from the machine. Injected, so tests touch no disk. */
@@ -7,20 +9,6 @@ export interface VaultProbe {
   isDirectory(path: string): boolean;
   /** The home folder, for a path that starts with "~". */
   home: string;
-}
-
-/** A setting that is missing or wrong: what is wrong, why it matters, and what to do. */
-export class ConfigError extends Error {
-  readonly fact: string;
-  readonly reason: string;
-  readonly fix: string;
-
-  constructor(fact: string, reason: string, fix: string) {
-    super(`${fact} ${reason} ${fix}`);
-    this.fact = fact;
-    this.reason = reason;
-    this.fix = fix;
-  }
 }
 
 const WHY = "Leafdeck reads and writes your trees as markdown files in this folder.";
@@ -44,8 +32,8 @@ function checked(path: string, variable: string, probe: VaultProbe): string {
  */
 export function readVaultConfig(env: Env, probe: VaultProbe): string {
   const setting = (name: string): string | undefined => {
-    const value = env[name]?.trim();
-    if (value === undefined || value === "") return undefined;
+    const value = readSetting(env, name);
+    if (value === undefined) return undefined;
     // A leading "~" is the home folder; a launchd plist does not expand it.
     return value === "~" || value.startsWith("~/") ? join(probe.home, value.slice(1)) : value;
   };
@@ -55,16 +43,11 @@ export function readVaultConfig(env: Env, probe: VaultProbe): string {
   if (vault === undefined) {
     throw new ConfigError("No vault folder is set.", "Leafdeck needs to know where your Obsidian trees are.", "Set LEAFDECK_VAULT to the full path of your Obsidian vault (see the README, section Setup).");
   }
-  const folder = env["LEAFDECK_TREES_FOLDER"]?.trim() || "Leafdeck";
+  const folder = readSetting(env, "LEAFDECK_TREES_FOLDER") ?? "Leafdeck";
   checked(vault, "LEAFDECK_VAULT", probe);
   const path = join(vault, folder);
   if (!probe.isDirectory(path)) {
     throw new ConfigError(`The trees folder "${path}" does not exist.`, WHY, `Create the folder "${folder}" in your vault, or set LEAFDECK_TREES_FOLDER to the name of an existing one.`);
   }
   return path;
-}
-
-/** The text a composition root prints when a setting stops the start. */
-export function formatConfigError(error: ConfigError): string {
-  return `leafdeck cannot start.\n  What: ${error.fact}\n  Why:  ${error.reason}\n  Fix:  ${error.fix}`;
 }

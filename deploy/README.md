@@ -12,6 +12,8 @@ sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" -e "s|__VAULT__|/path/to/your
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.leafdeck.server.plist
 ```
 
+Set the vault in the plist with `LEAFDECK_VAULT` (the full path of your Obsidian vault). `LEAFDECK_TREES_FOLDER` names the subfolder for the trees (default `Leafdeck`). `LEAFDECK_TREES` is a full path that overrides both. A plist does not expand `~`, so write full paths.
+
 A changed plist needs `launchctl bootout` and then `bootstrap`; `kickstart` does not re-read it.
 
 The service template binds `127.0.0.1`. Set `LEAFDECK_HOST` to `0.0.0.0` only when a tunnel or proxy on another machine must reach it, and only behind a login layer: the app has no login of its own.
@@ -47,6 +49,10 @@ Install it like the service, with `leafdeck-snapshot.plist.template` and the ext
 ## Backup freshness alert
 
 The snapshot job writes the time of each good run to `~/.local/share/leafdeck/last-snapshot` (env `LEAFDECK_BACKUP_STATUS`). `GET /api/backup` returns `{ok, lastAt, ageHours}`. `ok` is false when the last good snapshot is older than 3 hours or missing. The tree list in the app shows a red "Backup is stale" row when `ok` is false. A job that fails or stops running makes the marker age, so both cases raise the alert. If you run no backup job, the row shows always; that is expected.
+
+## AI provider
+
+`LEAFDECK_PROVIDER` is `ollama` (default) or `claude`. For Claude set `ANTHROPIC_API_KEY`; `LEAFDECK_MODEL` picks the model (default `claude-haiku-5-5`). A missing key or an unknown provider stops the start with a message. The start line in the log ends with `ai: <provider> <model>`. `GET /api/provider` returns `{provider, model}` and never the key. The leaf text and its ancestor bullets go to the chosen provider. For a launchd service, put `ANTHROPIC_API_KEY` in the plist `EnvironmentVariables` of your own copy; the plist file then holds a secret, so keep it out of git and mode 600.
 
 ## Quiz questions
 

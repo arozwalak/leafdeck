@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 
-import { ConfigError } from "./vault-config.ts";
+import { ConfigError, readSetting } from "./config-error.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -17,12 +17,12 @@ const WHY = "The backup job copies the review history to another machine over ss
  * missing, so a job that was never set up fails loudly and does not guess a host.
  */
 export function readSnapshotConfig(env: Env): SnapshotConfig {
-  const host = env["LEAFDECK_SNAPSHOT_HOST"]?.trim();
-  const dir = env["LEAFDECK_SNAPSHOT_DIR"]?.trim();
-  if (host === undefined || host === "") {
+  const host = readSetting(env, "LEAFDECK_SNAPSHOT_HOST");
+  const dir = readSetting(env, "LEAFDECK_SNAPSHOT_DIR");
+  if (host === undefined) {
     throw new ConfigError("LEAFDECK_SNAPSHOT_HOST is not set.", WHY, "Set LEAFDECK_SNAPSHOT_HOST to an ssh host name that you can reach without a password, or do not run this job.");
   }
-  if (dir === undefined || dir === "") {
+  if (dir === undefined) {
     throw new ConfigError("LEAFDECK_SNAPSHOT_DIR is not set.", WHY, `Set LEAFDECK_SNAPSHOT_DIR to a full path of a folder on ${host}, or do not run this job.`);
   }
   if (!isAbsolute(dir)) {

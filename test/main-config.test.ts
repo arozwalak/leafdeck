@@ -42,3 +42,31 @@ test("LEAFDECK_VAULT starts the app on <vault>/Leafdeck", async () => {
   assert.equal(run.code, null, "the app keeps running");
   assert.ok(run.stdout.includes(`trees: ${join(vault, "Leafdeck")}`), run.stdout);
 });
+
+/** A vault that exists, so the provider setting is the only thing under test. */
+async function readyVault(): Promise<string> {
+  const vault = await mkdtemp(join(tmpdir(), "leafdeck-vault-"));
+  await mkdir(join(vault, "Leafdeck"));
+  return vault;
+}
+
+test("Claude without a key stops the start and names ANTHROPIC_API_KEY", async () => {
+  const run = await runMain({ LEAFDECK_VAULT: await readyVault(), LEAFDECK_PROVIDER: "claude" }, () => false);
+  assert.equal(run.code, 1);
+  assert.match(run.stderr, /ANTHROPIC_API_KEY/);
+  assert.equal(run.stdout, "");
+});
+
+test("an unknown provider stops the start", async () => {
+  const run = await runMain({ LEAFDECK_VAULT: await readyVault(), LEAFDECK_PROVIDER: "gpt" }, () => false);
+  assert.equal(run.code, 1);
+  assert.match(run.stderr, /not a known provider/);
+});
+
+test("the start line names the provider and model, and never the key", async () => {
+  const claude = await runMain({ LEAFDECK_VAULT: await readyVault(), LEAFDECK_PROVIDER: "claude", ANTHROPIC_API_KEY: "sk-test-secret" }, (out) => out.stdout.includes("trees:"));
+  assert.match(claude.stdout, /ai: claude claude-haiku-5-5/);
+  assert.doesNotMatch(claude.stdout + claude.stderr, /sk-test-secret/);
+  const ollama = await runMain({ LEAFDECK_VAULT: await readyVault() }, (out) => out.stdout.includes("trees:"));
+  assert.match(ollama.stdout, /ai: ollama glm-5\.3-flash:cloud/);
+});

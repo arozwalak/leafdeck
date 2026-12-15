@@ -1,3 +1,4 @@
+import { readSetting } from "./config-error.ts";
 import type { ReviewEvent } from "../ports/review-log.ts";
 import { walkUp } from "./question-tags.ts";
 import type { LeafRow } from "../ports/vault-store.ts";
@@ -51,7 +52,7 @@ const DEFAULT_DAYS = 7;
 export function readPrimingConfig(env: Readonly<Record<string, string | undefined>>): PrimingConfig {
   const days = Number(env["LEAFDECK_PRIMING_DAYS"]);
   return {
-    enabled: (env["LEAFDECK_PRIMING"] ?? "").trim().toLowerCase() !== "off",
+    enabled: readSetting(env, "LEAFDECK_PRIMING")?.toLowerCase() !== "off",
     days: Number.isInteger(days) && days >= 1 ? days : DEFAULT_DAYS,
   };
 }

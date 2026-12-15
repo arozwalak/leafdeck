@@ -22,7 +22,7 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string } }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
   const queue = new ReviewQueue(store, log, new FsrsScheduler());
@@ -30,7 +30,7 @@ function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: Vault
   const editor = parts?.editor ?? idleEditor();
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming }) };
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, ai: parts?.ai ?? { provider: "ollama", model: "test-model" } }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -211,6 +211,22 @@ test("POST /api/reset with a missing leaf answers 400 and stores nothing", async
       await server.ready;
       assert.equal((await postJson(server.url, "/api/reset", { treeId: "t1" })).status, 400);
       assert.deepEqual(await log.readAll(), []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/provider names the AI provider and model, and nothing else, even if the option holds more", async () => {
+  await withTreeDir(async (root) => {
+    const withKey = { provider: "claude" as const, model: "claude-haiku-5-5", apiKey: "sk-test-secret" };
+    const { server } = buildStack(root, { ai: withKey });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/provider", server.url));
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("cache-control"), "no-cache");
+      assert.deepEqual(await res.json(), { provider: "claude", model: "claude-haiku-5-5" });
     } finally {
       server.close();
     }
