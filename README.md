@@ -66,6 +66,10 @@ Put tags at the end of a bullet. A tag on a branch applies to everything below i
 
 Indented plain lines under a bullet are its explanation. Leafdeck shows them after the answer, and on the priming screen.
 
+## Offline study
+
+The app keeps a batch on the device: every leaf due in the next 14 days, plus the new leaves of the day, each with its question and priming text. With no connection, or after the login ran out, you study from that batch. Grades wait on the device and go to the server when the app opens, comes back to the front, or the network returns. The tree list shows how many grades wait. The server refuses a grade it already has, so a repeat is safe. Flagging, editing and "Learn 5 more" need the server.
+
 ## Structure
 
 - `src/ports/`: the seams (vault store, review log, scheduler, AI provider, stores).

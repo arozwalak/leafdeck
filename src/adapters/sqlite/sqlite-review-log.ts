@@ -32,9 +32,13 @@ const CREATE_TABLE = `
     kind TEXT NOT NULL DEFAULT 'grade' CHECK (kind IN ('grade','reset','unreset')),
     grade TEXT CHECK (grade IS NULL OR grade IN ('again','hard','good','easy')),
     reviewed_at TEXT NOT NULL,
+    event_id TEXT,
     CHECK ((kind = 'grade') = (grade IS NOT NULL))
   )
 `;
+
+/** One device event id counts once. Rows without an event id stay out of the index. */
+const CREATE_EVENT_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS review_events_event_id ON review_events (event_id) WHERE event_id IS NOT NULL";
 
 /** The review truth store: an append-only SQLite table in WAL mode. */
 export class SqliteReviewLog implements ReviewLog {
@@ -51,9 +55,14 @@ export class SqliteReviewLog implements ReviewLog {
     const columns = this.db.prepare("PRAGMA table_info(review_events)").all() as Array<{ name: string }>;
     if (columns.length === 0) {
       this.db.exec(CREATE_TABLE);
+      this.db.exec(CREATE_EVENT_INDEX);
       return;
     }
-    if (columns.some((column) => column.name === "kind")) return;
+    if (columns.some((column) => column.name === "kind")) {
+      if (!columns.some((column) => column.name === "event_id")) this.db.exec("ALTER TABLE review_events ADD COLUMN event_id TEXT");
+      this.db.exec(CREATE_EVENT_INDEX);
+      return;
+    }
     this.db.exec("BEGIN");
     try {
       this.db.exec("ALTER TABLE review_events RENAME TO review_events_old");
@@ -63,6 +72,7 @@ export class SqliteReviewLog implements ReviewLog {
         SELECT id, tree_id, leaf_id, 'grade', grade, reviewed_at FROM review_events_old ORDER BY id
       `);
       this.db.exec("DROP TABLE review_events_old");
+      this.db.exec(CREATE_EVENT_INDEX);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -78,11 +88,15 @@ export class SqliteReviewLog implements ReviewLog {
     this.db.exec("BEGIN");
     try {
       const insert = this.db.prepare(
-        "INSERT INTO review_events (tree_id, leaf_id, kind, grade, reviewed_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO review_events (tree_id, leaf_id, kind, grade, reviewed_at, event_id) VALUES (?, ?, ?, ?, ?, ?)",
       );
+      const known = this.db.prepare("SELECT 1 FROM review_events WHERE event_id = ?");
       for (const entry of entries) {
-        if (isMarker(entry)) insert.run(entry.treeId, entry.leafId, entry.marker, null, entry.reviewedAt);
-        else insert.run(entry.treeId, entry.leafId, "grade", entry.grade, entry.reviewedAt);
+        // A device sends an event again until it hears back: a known id is skipped.
+        if (entry.eventId !== undefined && known.get(entry.eventId) !== undefined) continue;
+        const eventId = entry.eventId ?? null;
+        if (isMarker(entry)) insert.run(entry.treeId, entry.leafId, entry.marker, null, entry.reviewedAt, eventId);
+        else insert.run(entry.treeId, entry.leafId, "grade", entry.grade, entry.reviewedAt, eventId);
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -94,13 +108,14 @@ export class SqliteReviewLog implements ReviewLog {
   async readAll(): Promise<LogEntry[]> {
     // The columns follow our own schema, so the cast keeps the truth.
     const rows = this.db
-      .prepare("SELECT tree_id, leaf_id, kind, grade, reviewed_at FROM review_events ORDER BY id")
-      .all() as Array<{ tree_id: string; leaf_id: string; kind: string; grade: string | null; reviewed_at: string }>;
+      .prepare("SELECT tree_id, leaf_id, kind, grade, reviewed_at, event_id FROM review_events ORDER BY id")
+      .all() as Array<{ tree_id: string; leaf_id: string; kind: string; grade: string | null; reviewed_at: string; event_id: string | null }>;
     return rows.map((row): LogEntry => {
+      const eventId = row.event_id === null ? {} : { eventId: row.event_id };
       if (row.kind === "grade") {
-        return { treeId: row.tree_id, leafId: row.leaf_id, grade: row.grade as Grade, reviewedAt: row.reviewed_at };
+        return { treeId: row.tree_id, leafId: row.leaf_id, grade: row.grade as Grade, reviewedAt: row.reviewed_at, ...eventId };
       }
-      return { treeId: row.tree_id, leafId: row.leaf_id, marker: row.kind as "reset" | "unreset", reviewedAt: row.reviewed_at };
+      return { treeId: row.tree_id, leafId: row.leaf_id, marker: row.kind as "reset" | "unreset", reviewedAt: row.reviewed_at, ...eventId };
     });
   }
 }

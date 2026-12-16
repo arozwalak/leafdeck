@@ -7,6 +7,13 @@ export interface ReviewQueueInput {
   treeId: string;
   /** ISO 8601 instant to evaluate the queue against. */
   now: string;
+  /**
+   * ISO 8601 instant to look ahead to. A leaf is due when its next due time is on or before it.
+   * Defaults to now. The daily limit of fresh leaves still counts the day of now.
+   */
+  dueBy?: string;
+  /** Fresh leaves already planned for today in other trees. They use up the daily limit. Defaults to 0. */
+  plannedNew?: number;
   /** Extra fresh leaves allowed today, on top of the daily limit. Defaults to 0. */
   extraNew?: number;
 }
@@ -83,6 +90,7 @@ export class ReviewQueue {
     // Resets hide old grades: a reset leaf counts as new again.
     const historyByLeaf = effectiveHistory(events);
     const today = input.now.slice(0, 10);
+    const dueBy = input.dueBy ?? input.now;
     const introducedToday = new Set<string>();
     for (const [leafId, list] of historyByLeaf) {
       if (list[0] !== undefined && list[0].reviewedAt.slice(0, 10) === today) introducedToday.add(leafId);
@@ -100,11 +108,11 @@ export class ReviewQueue {
         continue;
       }
       const verdict = await this.scheduler.nextDue({ leafId, history });
-      if (verdict.dueAt > input.now) continue;
+      if (verdict.dueAt > dueBy) continue;
       candidates.push(this.candidate(leafId, leaf, index, byId, "due", verdict.stability));
     }
     // A fixed number of fresh leaves a day, high yield first.
-    const freshLeft = Math.max(0, this.newPerDay + (input.extraNew ?? 0) - introducedToday.size);
+    const freshLeft = Math.max(0, this.newPerDay + (input.extraNew ?? 0) - introducedToday.size - (input.plannedNew ?? 0));
     const ranked = fresh.sort(
       (a, b) => this.rank(this.effectiveYield(a.leaf, byId)) - this.rank(this.effectiveYield(b.leaf, byId)) || a.fileIndex - b.fileIndex,
     );

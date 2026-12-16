@@ -5,7 +5,10 @@ export class MemoryReviewLog implements ReviewLog {
   private readonly events: LogEntry[] = [];
 
   async append(newEvents: readonly LogEntry[]): Promise<void> {
-    this.events.push(...newEvents);
+    for (const event of newEvents) {
+      if (event.eventId !== undefined && this.events.some((known) => known.eventId === event.eventId)) continue;
+      this.events.push(event);
+    }
   }
 
   async readAll(): Promise<LogEntry[]> {

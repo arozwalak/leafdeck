@@ -78,3 +78,39 @@ test("a database from before markers keeps every grade and accepts markers", asy
   await log.append([reset]);
   assert.deepEqual(await new SqliteReviewLog({ path }).readAll(), [at(1), at(2), reset]);
 });
+
+test("an event id is stored with its grade or marker and stored once, even after a reopen", async () => {
+  const path = await dbPath("sync.db");
+  const grade: ReviewEvent = { ...at(1), eventId: "dev-1" };
+  const reset = { treeId: "t1", leafId: "leaf-1", marker: "reset" as const, reviewedAt: "2026-12-08T11:00:00Z", eventId: "dev-2" };
+  const first = new SqliteReviewLog({ path });
+  await first.append([grade, reset]);
+  await first.append([grade]);
+  const second = new SqliteReviewLog({ path });
+  await second.append([reset, at(2)]);
+  assert.deepEqual(await second.readAll(), [grade, reset, at(2)]);
+});
+
+test("a database from before event ids keeps every row and then stores an event id once", async () => {
+  const path = await dbPath("before-sync.db");
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE review_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tree_id TEXT NOT NULL,
+    leaf_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'grade' CHECK (kind IN ('grade','reset','unreset')),
+    grade TEXT CHECK (grade IS NULL OR grade IN ('again','hard','good','easy')),
+    reviewed_at TEXT NOT NULL,
+    CHECK ((kind = 'grade') = (grade IS NOT NULL))
+  )`);
+  const insert = old.prepare("INSERT INTO review_events (tree_id, leaf_id, kind, grade, reviewed_at) VALUES (?, ?, 'grade', ?, ?)");
+  for (const event of [at(1), at(2)]) insert.run(event.treeId, event.leafId, event.grade, event.reviewedAt);
+  old.close();
+
+  const log = new SqliteReviewLog({ path });
+  assert.deepEqual(await log.readAll(), [at(1), at(2)]);
+  const synced: ReviewEvent = { ...at(3), eventId: "dev-1" };
+  await log.append([synced]);
+  await new SqliteReviewLog({ path }).append([synced]);
+  assert.deepEqual(await new SqliteReviewLog({ path }).readAll(), [at(1), at(2), synced]);
+});

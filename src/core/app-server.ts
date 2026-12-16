@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { Grade, ReviewLog } from "../ports/review-log.ts";
+import type { Grade, LogEntry, ReviewLog } from "../ports/review-log.ts";
 import type { BackupStatus } from "../ports/backup-status.ts";
 import { backupHealth } from "./backup-health.ts";
 import type { ProviderKind } from "./provider-config.ts";
@@ -9,6 +9,7 @@ import type { ReviewQueue, Stage } from "./review-queue.ts";
 import type { PrimingService } from "./priming-service.ts";
 import type { QuestionService } from "./question-service.ts";
 import type { LeafRow, VaultStore } from "../ports/vault-store.ts";
+import type { BatchService } from "./batch-service.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
 /** What the server needs from the question service. */
@@ -16,6 +17,9 @@ export type QuestionDesk = Pick<QuestionService, "questionFor" | "used" | "flag"
 
 /** What the server needs from the priming service. */
 export type PrimingDesk = Pick<PrimingService, "primingFor" | "explanationFor" | "shown" | "flag">;
+
+/** What the server needs from the batch service. */
+export type BatchDesk = Pick<BatchService, "build">;
 
 export interface AppServerOptions {
   /** Directory with the static frontend files. */
@@ -38,6 +42,8 @@ export interface AppServerOptions {
   questions: QuestionDesk;
   /** Picks, writes and flags priming text. Injected at the composition root. */
   priming: PrimingDesk;
+  /** Builds the batch a device studies offline. Injected at the composition root. */
+  batch: BatchDesk;
   /** Which AI provider and model answer. Shown by GET /api/provider; only these two fields are served. */
   ai: { provider: ProviderKind; model: string };
 }
@@ -133,6 +139,47 @@ function readGrade(body: Record<string, unknown> | null): { treeId: string; leaf
   return { ...ref, grade: grade as Grade };
 }
 
+/** Reads a field that must be a non-empty text. */
+function textField(source: Record<string, unknown>, name: string): string | null {
+  const value = source[name];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** Checks one device event. Returns the log entry, or the first problem as text. */
+function readSyncEvent(raw: unknown, index: number): LogEntry | string {
+  const where = `event ${index}`;
+  if (typeof raw !== "object" || raw === null) return `${where} must be an object`;
+  const event = raw as Record<string, unknown>;
+  const eventId = textField(event, "eventId");
+  const treeId = textField(event, "treeId");
+  const leafId = textField(event, "leafId");
+  const reviewedAt = textField(event, "reviewedAt");
+  if (eventId === null || treeId === null || leafId === null || reviewedAt === null) {
+    return `${where} needs eventId, treeId, leafId and reviewedAt`;
+  }
+  if (Number.isNaN(Date.parse(reviewedAt))) return `${where} has a reviewedAt that is not a date`;
+  const base = { eventId, treeId, leafId, reviewedAt };
+  const type = event["type"];
+  if (type === "reset" || type === "unreset") return { ...base, marker: type };
+  if (type !== "grade") return `${where} has an unknown type`;
+  const grade = event["grade"];
+  if (typeof grade !== "string" || !(grade in GRADES)) return `${where} needs one of again hard good easy`;
+  return { ...base, grade: grade as Grade };
+}
+
+/** Checks the whole sync body. One bad event rejects the batch. */
+function readSyncEvents(body: Record<string, unknown> | null): LogEntry[] | string {
+  const list = body?.["events"];
+  if (!Array.isArray(list)) return "sync needs a list of events";
+  const entries: LogEntry[] = [];
+  for (const [index, raw] of list.entries()) {
+    const entry = readSyncEvent(raw, index);
+    if (typeof entry === "string") return entry;
+    entries.push(entry);
+  }
+  return entries;
+}
+
 /** Stamps ids before a read. A failed stamp is logged; the read goes on. */
 async function stamp(editor: TreeEditor, treeId: string): Promise<void> {
   await editor.stampIds(treeId).catch((error: unknown) => {
@@ -150,6 +197,10 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
   }
   if (method === "GET" && path === "/api/provider") {
     await replyJson(res, Promise.resolve({ provider: options.ai.provider, model: options.ai.model }));
+    return true;
+  }
+  if (method === "GET" && path === "/api/batch") {
+    await replyJson(res, options.batch.build());
     return true;
   }
   if (method === "GET" && path === "/api/backup") {
@@ -259,6 +310,18 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
     }
     res.writeHead(200, JSON_HEADERS);
     res.end(JSON.stringify({ ok: true }));
+    return true;
+  }
+  if (method === "POST" && path === "/api/sync") {
+    const body = await readJson(req);
+    const events = readSyncEvents(body);
+    if (typeof events === "string") {
+      replyError(res, 400, events);
+      return true;
+    }
+    await options.log.append(events);
+    res.writeHead(200, JSON_HEADERS);
+    res.end(JSON.stringify({ accepted: events.map((event) => event.eventId) }));
     return true;
   }
   const markerPath = method === "POST" ? /^\/api\/(reset|unreset)$/.exec(path) : null;

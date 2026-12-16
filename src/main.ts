@@ -18,6 +18,7 @@ import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
 import { ReviewQueue } from "./core/review-queue.ts";
 import { startAppServer } from "./core/app-server.ts";
+import { BatchService } from "./core/batch-service.ts";
 import { readProviderConfig, type ProviderConfig } from "./core/provider-config.ts";
 import type { Provider } from "./ports/provider.ts";
 import { readVaultConfig } from "./core/vault-config.ts";
@@ -61,7 +62,8 @@ const priming = new PrimingService({
   writer: new AiPrimingWriter(provider),
   config: readPrimingConfig(process.env),
 });
-const server = startAppServer({ root: publicDir, port, host, store, queue, log, backup, editor: store, questions, priming, ai: { provider: providerConfig.kind, model: providerConfig.model } });
+const batch = new BatchService({ store, queue, editor: store, questions, priming });
+const server = startAppServer({ root: publicDir, port, host, store, queue, log, backup, editor: store, questions, priming, batch, ai: { provider: providerConfig.kind, model: providerConfig.model } });
 
 server.ready.then(() => {
   console.log(`leafdeck on ${server.url} (trees: ${treesDir}, db: ${dbPath}, ai: ${providerConfig.kind} ${providerConfig.model})`);

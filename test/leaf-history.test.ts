@@ -52,3 +52,26 @@ test("a marker touches only its own leaf", () => {
   assert.deepEqual(days(entries, "a"), []);
   assert.deepEqual(days(entries, "b"), ["01"]);
 });
+
+test("a grade that syncs late takes its place by the time it was given", () => {
+  assert.deepEqual(days([grade(3), grade(1), grade(2)]), ["01", "02", "03"]);
+});
+
+test("grades with the same time keep the order they were logged", () => {
+  const at = "2026-12-05T10:00:00Z";
+  const entries: LogEntry[] = [
+    { treeId: "t1", leafId: "a", grade: "hard", reviewedAt: at },
+    { treeId: "t1", leafId: "a", grade: "easy", reviewedAt: at },
+  ];
+  assert.deepEqual((effectiveHistory(entries).get("a") ?? []).map((event) => event.grade), ["hard", "easy"]);
+});
+
+test("a reset counts by the time it was given, not by when it synced", () => {
+  // Synced late, given before the reset: hidden. Given after the reset, logged before it: kept.
+  assert.deepEqual(days([marker("reset", 3), grade(1), grade(2)]), []);
+  assert.deepEqual(days([grade(4), marker("reset", 3)]), ["04"]);
+});
+
+test("an unreset that syncs late still undoes the reset it follows by time", () => {
+  assert.deepEqual(days([grade(1), marker("reset", 2), marker("unreset", 4), grade(3)]), ["01", "03"]);
+});

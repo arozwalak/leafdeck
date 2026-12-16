@@ -13,6 +13,8 @@ export interface ReviewEvent {
   grade: Grade;
   /** ISO 8601 instant of the grade. */
   reviewedAt: string;
+  /** Set by a device that syncs offline grades. Absent for grades given online. */
+  eventId?: string;
 }
 
 /**
@@ -25,6 +27,8 @@ export interface ResetMarker {
   marker: "reset" | "unreset";
   /** ISO 8601 instant of the marker. */
   reviewedAt: string;
+  /** Set by a device that syncs offline markers. Absent for markers given online. */
+  eventId?: string;
 }
 
 /** Everything the log stores: grades and start-over markers. */
@@ -40,7 +44,10 @@ export function isMarker(entry: LogEntry): entry is ResetMarker {
  * never on SQLite directly.
  */
 export interface ReviewLog {
-  /** Adds every entry in the given order. Rejects the call if any entry is malformed. */
+  /**
+   * Adds every entry in the given order. Rejects the call if any entry is malformed.
+   * An entry whose eventId is already stored is skipped, so a device may send it again.
+   */
   append(events: readonly LogEntry[]): Promise<void>;
   /** Returns every stored entry in append order. */
   readAll(): Promise<LogEntry[]>;

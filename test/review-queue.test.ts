@@ -207,3 +207,43 @@ test("a reset leaf comes back as a new leaf; undoing it restores its schedule", 
   await log.append([{ treeId: "t1", leafId: "ld-a", marker: "unreset", reviewedAt: "2026-12-07T11:00:00Z" }]);
   assert.deepEqual(await queue.due({ treeId: "t1", now: NOW }), []);
 });
+
+test("dueBy brings in leaves due before that instant and keeps later ones out", async () => {
+  const log = new MemoryReviewLog();
+  await log.append([
+    { treeId: "t1", leafId: "ld-soon", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+    { treeId: "t1", leafId: "ld-late", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+  ]);
+  const store = rows([row("ld-soon", null, "Soon leaf"), row("ld-late", null, "Late leaf")]);
+  const scheduler = new FakeScheduler({ "ld-soon": { due: "2026-12-20T10:00:00Z", stability: 5 }, "ld-late": { due: "2026-12-30T10:00:00Z", stability: 5 } });
+  const queue = new ReviewQueue(store, log, scheduler);
+  assert.deepEqual((await queue.due({ treeId: "t1", now: NOW })).map((entry) => entry.leafId), []);
+  const ahead = await queue.due({ treeId: "t1", now: NOW, dueBy: "2026-12-22T10:00:00Z" });
+  assert.deepEqual(ahead.map((entry) => entry.leafId), ["ld-soon"]);
+});
+
+test("dueBy does not move the day that the daily limit counts", async () => {
+  const log = new MemoryReviewLog();
+  await log.append([{ treeId: "t1", leafId: "ld-today", grade: "good", reviewedAt: "2026-12-08T09:00:00Z" }]);
+  const store = rows([row("ld-today", null, "Seen today"), row("f1", null, "Fresh one"), row("f2", null, "Fresh two")]);
+  const queue = new ReviewQueue(store, log, new FakeScheduler({ "ld-today": { due: "2026-12-20T10:00:00Z", stability: 5 } }), { newPerDay: 1 });
+  const ahead = await queue.due({ treeId: "t1", now: NOW, dueBy: "2026-12-22T10:00:00Z" });
+  // The one fresh leaf of today is used up; looking ahead adds no new leaf.
+  assert.deepEqual(ahead.map((entry) => entry.leafId), ["ld-today"]);
+});
+
+test("plannedNew uses up the daily limit of fresh leaves, like leaves first graded today", async () => {
+  const store = rows([row("f1", null, "Fresh one"), row("f2", null, "Fresh two"), row("f3", null, "Fresh three")]);
+  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), { newPerDay: 2 });
+  assert.deepEqual((await queue.due({ treeId: "t1", now: NOW })).map((entry) => entry.leafId), ["f1", "f2"]);
+  assert.deepEqual((await queue.due({ treeId: "t1", now: NOW, plannedNew: 1 })).map((entry) => entry.leafId), ["f1"]);
+  assert.deepEqual(await queue.due({ treeId: "t1", now: NOW, plannedNew: 5 }), []);
+});
+
+test("plan counts the fresh leaves that plannedNew holds back as waiting", async () => {
+  const store = rows([row("f1", null, "Fresh one"), row("f2", null, "Fresh two"), row("f3", null, "Fresh three")]);
+  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), { newPerDay: 2 });
+  const plan = await queue.plan({ treeId: "t1", now: NOW, plannedNew: 1 });
+  assert.equal(plan.leaves.length, 1);
+  assert.equal(plan.waitingNew, 2);
+});

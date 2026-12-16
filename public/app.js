@@ -9,6 +9,9 @@ import { addExtra, extraToday } from "./extra-allowance.js";
 import { showEditor } from "./editor.js";
 import { answerExplanation, canFlag, cardStep, createPrimerLoad } from "./priming-view.js";
 import { answerLines, isReveal } from "./quiz-shape.js";
+import { offlineCards } from "./offline-session.js";
+import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
+import { Outbox } from "./outbox.js";
 import { ReviewSession } from "./review-session.js";
 
 const titleEl = document.getElementById("title");
@@ -28,7 +31,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "11";
+const BUILD = "12";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -38,6 +41,91 @@ let view = 0;
 /** How long the card waits for a question before it shows plain. The server keeps writing. */
 const QUIZ_WAIT_MS = 8000;
 
+/** The batch for offline study is asked for again when it is older than this. */
+const BATCH_MAX_AGE_MS = 60 * 60 * 1000;
+/** The server may write many questions for a batch, so it gets a long wait. */
+const BATCH_WAIT_MS = 180000;
+
+const batches = batchStore(localStorage);
+const settled = settledStore(localStorage);
+/** Grades given on this device that the server has not confirmed. */
+const outboxReady = Outbox.open({
+  storage: localOutboxStorage(localStorage),
+  fetch: (url, init) => fetch(url, init),
+  newId: () => crypto.randomUUID(),
+  now: () => new Date().toISOString(),
+});
+/** The result of the last sync, or null before the first. */
+let lastSync = null;
+/** The line on the tree list that shows the sync state, or null when that screen is not open. */
+let syncSlot = null;
+/** The sync and the batch request in progress, so a second trigger joins them. */
+let syncRun = null;
+let batchRun = null;
+
+/** Sends the stored grades, notes which ones the server took, then refreshes an old batch. */
+function syncNow() {
+  if (syncRun !== null) return syncRun;
+  syncRun = (async () => {
+    const outbox = await outboxReady;
+    const before = outbox.pending;
+    lastSync = await outbox.sync();
+    const left = new Set(outbox.pending.map((event) => event.eventId));
+    const taken = before.filter((event) => !left.has(event.eventId));
+    // The stored batch does not know these grades yet: keep their leaves out of offline study.
+    if (taken.length > 0) settled.add(taken, Date.now());
+    if (lastSync.ok) await refreshBatch();
+    paintSync();
+  })().finally(() => {
+    syncRun = null;
+  });
+  return syncRun;
+}
+
+/** Asks the server for a new batch when the stored one is old. Keeps the old batch on any failure. */
+function refreshBatch() {
+  if (batchRun !== null) return batchRun;
+  if (batchAgeMs(batches.load(), Date.now()) < BATCH_MAX_AGE_MS) return Promise.resolve();
+  batchRun = (async () => {
+    const askedAt = Date.now();
+    const res = await fetch("/api/batch", { signal: AbortSignal.timeout(BATCH_WAIT_MS) }).catch(() => null);
+    if (res === null || !res.ok) return;
+    const batch = await res.json().catch(() => null);
+    if (batch === null || !Array.isArray(batch.leaves) || !Array.isArray(batch.trees)) return;
+    if (batches.save(batch)) settled.dropBefore(askedAt);
+  })().finally(() => {
+    batchRun = null;
+  });
+  return batchRun;
+}
+
+/** How many grades wait for the server. Zero before the outbox has opened. */
+let unsyncedCount = 0;
+
+/** Redraws the sync line, when the tree list is open. */
+async function paintSync() {
+  const outbox = await outboxReady;
+  unsyncedCount = outbox.unsynced;
+  if (syncSlot === null || !syncSlot.isConnected) return;
+  const login = lastSync !== null && !lastSync.ok && lastSync.reason === "login";
+  const text = unsyncedCount === 0 ? "" : `${unsyncedCount} ${unsyncedCount === 1 ? "grade waits" : "grades wait"} to sync.${login ? " Sign in again to send them." : ""}`;
+  syncSlot.replaceChildren();
+  if (text === "") return;
+  const retry = el("button", "undo", "Sync now");
+  retry.type = "button";
+  retry.onclick = () => void syncNow();
+  syncSlot.append(text, " ", retry);
+}
+
+/** The trees from the server, or from the stored batch when the server cannot be reached. */
+async function loadTrees() {
+  const res = await fetch("/api/trees").catch(() => null);
+  if (res !== null && res.ok) return { trees: /** @type {TreeInfo[]} */ (await res.json()), offline: false };
+  const batch = batches.load();
+  if (batch === null) throw new Error("No connection, and no batch stored for offline study yet.");
+  return { trees: /** @type {TreeInfo[]} */ (batch.trees), offline: true };
+}
+
 /** Renders the tree list into the nav. */
 async function showTreeList() {
   if (!(treesNav instanceof HTMLElement) || !(outline instanceof HTMLElement)) return;
@@ -45,12 +133,12 @@ async function showTreeList() {
   document.body.classList.remove("reviewing");
   if (titleEl) titleEl.textContent = "Leafdeck";
   outline.replaceChildren(el("p", "empty", `Pick a tree. · build ${BUILD}`));
-  const res = await fetch("/api/trees");
-  /** @type {TreeInfo[]} */
-  const trees = await res.json();
-  const warning = await backupWarning();
+  const { trees, offline } = await loadTrees();
+  const warning = offline ? el("p", "warn", "Offline. Studying from the batch stored on this device.") : await backupWarning();
+  syncSlot = el("p", "notice");
   treesNav.replaceChildren(
     ...(warning === null ? [] : [warning]),
+    syncSlot,
     ...trees.map((tree) => {
       const button = el("button", "", tree.name);
       button.type = "button";
@@ -60,16 +148,19 @@ async function showTreeList() {
       edit.setAttribute("aria-label", `Edit ${tree.name}`);
       edit.onclick = () => void openEditor(tree);
       const pair = el("div", "treepair");
-      pair.append(button, edit);
+      pair.append(button);
+      if (!offline) pair.append(edit);
       return pair;
     }),
   );
+  void paintSync();
 }
 
 /** Opens the editor for one tree; Back returns to the tree list. */
 async function openEditor(tree) {
   if (!(outline instanceof HTMLElement) || !(treesNav instanceof HTMLElement)) return;
   view += 1;
+  syncSlot = null;
   document.body.classList.add("reviewing");
   treesNav.replaceChildren();
   await showEditor(outline, tree.treeId, tree.name, () => void showTreeList()).catch(showFailure);
@@ -105,7 +196,12 @@ async function showReview(treeId, treeName) {
 async function openReview(treeId, treeName) {
   if (!(outline instanceof HTMLElement) || !(treesNav instanceof HTMLElement)) return;
   const extra = extraToday(localStorage, new Date());
-  const res = await fetch(`/api/plan/${encodeURIComponent(treeId)}?extra=${extra}`);
+  const res = await fetch(`/api/plan/${encodeURIComponent(treeId)}?extra=${extra}`).catch(() => null);
+  // No answer from the server (offline, or the login ran out): study from the stored batch.
+  if (res === null || res.status === 401 || res.status === 403) {
+    await openOfflineReview(treeId, treeName);
+    return;
+  }
   if (!res.ok) {
     outline.replaceChildren(el("p", "empty", "Queue failed to load."));
     return;
@@ -118,10 +214,36 @@ async function openReview(treeId, treeName) {
   picked = null;
   flagging = null;
   primerFlagging = null;
+  syncSlot = null;
   const queue = await res.json();
   waitingNew = queue.waitingNew;
   const session = new ReviewSession(queue.leaves);
   draw(session, treeId, treeName);
+}
+
+/** One review pass from the stored batch. Cards carry their question and texts; flags and new-leaf extras need the server. */
+async function openOfflineReview(treeId, treeName) {
+  if (!(outline instanceof HTMLElement) || !(treesNav instanceof HTMLElement)) return;
+  const batch = batches.load();
+  if (batch === null) {
+    outline.replaceChildren(el("p", "empty", "No connection, and no batch stored for offline study yet."));
+    return;
+  }
+  const outbox = await outboxReady;
+  const cards = offlineCards(batch, [...outbox.pending, ...settled.all()])
+    .filter((card) => card.treeId === treeId)
+    .map((card) => ({ ...card, offline: true }));
+  document.body.classList.add("reviewing");
+  treesNav.replaceChildren();
+  syncSlot = null;
+  view += 1;
+  quizzes.clear();
+  primers.clear();
+  picked = null;
+  flagging = null;
+  primerFlagging = null;
+  waitingNew = 0;
+  draw(new ReviewSession(cards), treeId, treeName);
 }
 
 /** Draws the current card: running head, question, answer, four buttons. */
@@ -136,7 +258,7 @@ function draw(session, treeId, treeName) {
   back.type = "button";
   back.setAttribute("aria-label", "Back to trees");
   back.onclick = () => void showTreeList();
-  const status = el("span", "count", card === null ? "Nothing due." : `${session.remaining} left · ${card.stage}`);
+  const status = el("span", "count", card === null ? "Nothing due." : `${session.remaining} left · ${card.stage}${unsyncedCount > 0 ? ` · ${unsyncedCount} unsynced` : ""}`);
   head.append(back, el("span", "tree", treeName), status);
 
   const noticeLine = notice === null ? null : noticeRow(session, treeId, treeName);
@@ -192,7 +314,7 @@ function draw(session, treeId, treeName) {
   } else {
     body.append(el("p", "trail", card.breadcrumb.join(" › ")), el("h2", "prompt", quiz.question));
     if (!isReveal(quiz)) body.append(optionList(session, treeId, treeName, quiz));
-    body.append(flagControl(session, treeId, treeName, card));
+    if (card.offline !== true) body.append(flagControl(session, treeId, treeName, card));
   }
   if (session.revealed) {
     for (const line of answerLines(quiz, card.body)) body.append(el("p", "answer", line));
@@ -222,6 +344,11 @@ function draw(session, treeId, treeName) {
 function loadPrimer(treeId, card) {
   const known = primers.get(card.leafId);
   if (known !== undefined) return known;
+  if (card.offline === true) {
+    const stored = { done: true, primer: { priming: card.priming, explanation: card.explanation }, acknowledged: false, promise: Promise.resolve() };
+    primers.set(card.leafId, stored);
+    return stored;
+  }
   const load = createPrimerLoad((url, init) => fetch(url, init), treeId, card.leafId, QUIZ_WAIT_MS);
   primers.set(card.leafId, load);
   return load;
@@ -232,7 +359,7 @@ function primerBody(session, treeId, treeName, card, primer) {
   const priming = primer.primer.priming;
   const body = el("div", "body primer");
   body.append(el("p", "trail", card.breadcrumb.join(" › ")), el("h2", "prompt", "Before you answer"), el("p", "primertext", priming.text));
-  if (canFlag(priming)) body.append(primerFlagControl(session, treeId, treeName, card, primer));
+  if (canFlag(priming) && card.offline !== true) body.append(primerFlagControl(session, treeId, treeName, card, primer));
   return body;
 }
 
@@ -253,7 +380,7 @@ function primerGo(session, treeId, treeName, card, primer) {
   go.onclick = () => {
     primer.acknowledged = true;
     primerFlagging = null;
-    recordPrimed(treeId, card.leafId);
+    if (card.offline !== true) recordPrimed(treeId, card.leafId);
     draw(session, treeId, treeName);
   };
   grades.append(go);
@@ -329,6 +456,11 @@ function learnMore(treeId, treeName) {
 function loadQuiz(treeId, card) {
   const known = quizzes.get(card.leafId);
   if (known !== undefined) return known;
+  if (card.offline === true) {
+    const stored = { done: true, quiz: card.quiz, promise: Promise.resolve() };
+    quizzes.set(card.leafId, stored);
+    return stored;
+  }
   const load = { done: false, quiz: null, promise: Promise.resolve() };
   const query = new URLSearchParams({ treeId, leafId: card.leafId, stage: card.stage });
   load.promise = fetch(`/api/quiz?${query}`, { signal: AbortSignal.timeout(QUIZ_WAIT_MS) })
@@ -427,12 +559,13 @@ function startOverButton(session, treeId, treeName, leafId) {
       return;
     }
     confirmingReset = null;
-    if (await postLeaf("/api/reset", treeId, leafId)) {
+    const offline = session.current()?.offline === true;
+    if (await postMarker("reset", treeId, leafId, offline)) {
       session.drop();
       quizzes.delete(leafId);
       primers.delete(leafId);
       picked = null;
-      notice = { leafId, text: "Started over." };
+      notice = { leafId, text: "Started over.", offline };
     }
     draw(session, treeId, treeName);
   };
@@ -447,7 +580,7 @@ function noticeRow(session, treeId, treeName) {
     undo.type = "button";
     undo.onclick = async () => {
       const leafId = notice?.leafId ?? "";
-      const ok = await postLeaf("/api/unreset", treeId, leafId);
+      const ok = await postMarker("unreset", treeId, leafId, notice?.offline === true);
       notice = { leafId, text: ok ? "Undone." : "Undo failed." };
       draw(session, treeId, treeName);
     };
@@ -456,14 +589,25 @@ function noticeRow(session, treeId, treeName) {
   return row;
 }
 
-/** Posts a leaf reference; true when the server accepted it. */
+/** Posts a leaf reference; true when the server accepted it. A server that cannot be reached is null. */
 async function postLeaf(path, treeId, leafId) {
   const res = await fetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ treeId, leafId }),
-  });
-  return res.ok;
+  }).catch(() => null);
+  return res === null ? null : res.ok;
+}
+
+/** Saves a start-over marker. Offline cards, or a server that cannot be reached, keep it in the outbox. True when it is saved. */
+async function postMarker(type, treeId, leafId, offline) {
+  const sent = offline ? null : await postLeaf(`/api/${type}`, treeId, leafId);
+  if (sent !== null) return sent;
+  const outbox = await outboxReady;
+  const saved = await outbox.add({ type, treeId, leafId }).then(() => true, () => false);
+  unsyncedCount = outbox.unsynced;
+  if (saved) void syncNow();
+  return saved;
 }
 
 /** First press reveals; a press after the reveal saves the grade and moves on. */
@@ -476,13 +620,27 @@ async function press(session, treeId, treeName, grade) {
     draw(session, treeId, treeName);
     return;
   }
-  const res = await fetch("/api/grade", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ treeId, leafId: card.leafId, grade, asked: quizzes.get(card.leafId)?.quiz != null }),
-  });
+  const res =
+    card.offline === true
+      ? null
+      : await fetch("/api/grade", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ treeId, leafId: card.leafId, grade, asked: quizzes.get(card.leafId)?.quiz != null }),
+        }).catch(() => null);
+  let saved = res !== null && res.ok;
+  if (res === null) {
+    // No server: the grade waits in the outbox on this device.
+    const outbox = await outboxReady;
+    saved = await outbox.add({ type: "grade", treeId, leafId: card.leafId, grade }).then(() => true, () => false);
+    unsyncedCount = outbox.unsynced;
+    if (!saved) notice = { leafId: card.leafId, text: "This grade could not be saved on the device." };
+  } else if (saved) {
+    // The server took it, but a stored batch does not know it yet.
+    settled.add([{ type: "grade", treeId, leafId: card.leafId, grade, reviewedAt: new Date().toISOString() }], Date.now());
+  }
   // A failed save keeps the card on screen so the grade is not lost.
-  if (res.ok) {
+  if (saved) {
     session.grade(grade);
     notice = null;
     picked = null;
@@ -490,11 +648,18 @@ async function press(session, treeId, treeName, grade) {
     // A card that returns asks again, so it can get a different question.
     quizzes.delete(card.leafId);
     primers.delete(card.leafId);
+    void syncNow();
   }
   draw(session, treeId, treeName);
 }
 
-void showTreeList();
+void showTreeList().catch(showFailure);
+// Send waiting grades when the app opens, when it comes back to the front and when the network returns.
+void syncNow();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void syncNow();
+});
+window.addEventListener("online", () => void syncNow());
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }

@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startAppServer, type PrimingDesk, type QuestionDesk } from "../src/core/app-server.ts";
+import { BatchService } from "../src/core/batch-service.ts";
 import { MemoryReviewLog } from "../src/adapters/memory/memory-review-log.ts";
 import { MemoryVaultStore } from "../src/adapters/memory/memory-vault-store.ts";
 import { FsrsScheduler } from "../src/adapters/fsrs/fsrs-scheduler.ts";
 import { ReviewQueue } from "../src/core/review-queue.ts";
 import { MemoryBackupStatus } from "../src/adapters/memory/memory-backup-status.ts";
 import { VaultEditError, type TreeEditor } from "../src/ports/tree-editor.ts";
-import type { VaultStore } from "../src/ports/vault-store.ts";
+import type { LeafRow, VaultStore } from "../src/ports/vault-store.ts";
+import type { Scheduler } from "../src/ports/scheduler.ts";
 
 /** One tree, one identified leaf, one fresh branch row without an id. */
 function twoRowStore(): VaultStore {
@@ -22,15 +24,16 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string } }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
-  const queue = new ReviewQueue(store, log, new FsrsScheduler());
+  const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay });
   const backup = parts?.backup ?? new MemoryBackupStatus();
   const editor = parts?.editor ?? idleEditor();
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, ai: parts?.ai ?? { provider: "ollama", model: "test-model" } }) };
+  const batch = new BatchService({ store, queue, editor, questions, priming });
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" } }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -112,6 +115,233 @@ test("POST /api/grade appends the event to the log", async () => {
       assert.equal(events.length, 1);
       const first = events[0];
       assert.equal(first !== undefined && "grade" in first ? first.grade : undefined, "good");
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/batch serves a leaf with its question, priming and explanation for offline study", async () => {
+  await withTreeDir(async (root) => {
+    const question = { type: "true-false", question: "Is JavaScript single-threaded?", options: ["True", "False"], answer: 0 };
+    const questions: QuestionDesk = { questionFor: async () => question, used: async () => undefined, flag: async () => true };
+    const priming: PrimingDesk = {
+      primingFor: async () => ({ text: "Think about the event loop.", source: "app" }),
+      explanationFor: async () => ({ text: "One call stack runs at a time.", source: "yours" }),
+      shown: async () => undefined,
+      flag: async () => false,
+    };
+    const { server } = buildStack(root, { questions, priming });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/batch", server.url));
+      assert.equal(res.status, 200);
+      const batch = (await res.json()) as { generatedAt: string; leaves: unknown[] };
+      assert.equal(Number.isNaN(Date.parse(batch.generatedAt)), false);
+      assert.deepEqual(batch.leaves, [
+        {
+          treeId: "t1",
+          leafId: "ld-new",
+          body: "Bipolar disorder",
+          breadcrumb: [],
+          stage: "new",
+          reason: "new",
+          question,
+          priming: { text: "Think about the event loop.", source: "app" },
+          explanation: { text: "One call stack runs at a time.", source: "yours" },
+        },
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/batch holds leaves due in the next 14 days and no later ones", async () => {
+  await withTreeDir(async (root) => {
+    const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+    const due: Record<string, string> = { "ld-soon": inDays(10), "ld-late": inDays(20) };
+    const scheduler: Scheduler = { nextDue: async ({ leafId }) => ({ leafId, dueAt: due[leafId] ?? inDays(0), stability: 5 }) };
+    const log = new MemoryReviewLog();
+    const longAgo = "2026-12-01T10:00:00.000Z";
+    await log.append([
+      { treeId: "t1", leafId: "ld-soon", grade: "good", reviewedAt: longAgo },
+      { treeId: "t1", leafId: "ld-late", grade: "good", reviewedAt: longAgo },
+    ]);
+    const store = new MemoryVaultStore([
+      { id: "ld-soon", parentId: null, body: "JavaScript promises" },
+      { id: "ld-late", parentId: null, body: "Python generators" },
+    ]);
+    const questions: QuestionDesk = {
+      questionFor: async () => ({ type: "true-false", question: "Does this hold?", options: ["True", "False"], answer: 0 }),
+      used: async () => undefined,
+      flag: async () => true,
+    };
+    const { server } = buildStack(root, { log, store, questions, scheduler });
+    try {
+      await server.ready;
+      const batch = (await (await fetch(new URL("/api/batch", server.url))).json()) as { leaves: Array<{ leafId: string }> };
+      assert.deepEqual(batch.leaves.map((leaf) => leaf.leafId), ["ld-soon"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/batch holds no more new leaves than the daily limit, across all trees", async () => {
+  await withTreeDir(async (root) => {
+    const trees: Record<string, LeafRow[]> = {
+      a: [
+        { id: "a1", parentId: null, body: "JavaScript arrays" },
+        { id: "a2", parentId: null, body: "JavaScript objects" },
+      ],
+      b: [
+        { id: "b1", parentId: null, body: "Python lists" },
+        { id: "b2", parentId: null, body: "Python dicts" },
+      ],
+    };
+    const store: VaultStore = {
+      listTrees: async () => Object.keys(trees).map((treeId) => ({ treeId, name: treeId })),
+      readTree: async (treeId) => ({ treeId, name: treeId, leaves: trees[treeId] ?? [] }),
+    };
+    const questions: QuestionDesk = {
+      questionFor: async () => ({ type: "true-false", question: "Does this hold?", options: ["True", "False"], answer: 0 }),
+      used: async () => undefined,
+      flag: async () => true,
+    };
+    const { server } = buildStack(root, { store, questions, newPerDay: 2 });
+    try {
+      await server.ready;
+      const batch = (await (await fetch(new URL("/api/batch", server.url))).json()) as { leaves: Array<{ treeId: string; leafId: string }> };
+      assert.deepEqual(batch.leaves.map((leaf) => `${leaf.treeId}/${leaf.leafId}`), ["a/a1", "a/a2"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/batch names the trees, so a device can list them offline", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      const batch = (await (await fetch(new URL("/api/batch", server.url))).json()) as { trees: unknown };
+      assert.deepEqual(batch.trees, [{ treeId: "t1", name: "t1" }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/batch keeps a leaf with no question as a plain card", async () => {
+  await withTreeDir(async (root) => {
+    const store = new MemoryVaultStore([
+      { id: "ld-asked", parentId: null, body: "JavaScript closures" },
+      { id: "ld-plain", parentId: null, body: "Python decorators" },
+    ]);
+    const questions: QuestionDesk = {
+      questionFor: async ({ leafId }) => (leafId === "ld-asked" ? { type: "true-false", question: "Can a closure read outer variables?", options: ["True", "False"], answer: 0 } : null),
+      used: async () => undefined,
+      flag: async () => true,
+    };
+    const priming: PrimingDesk = {
+      primingFor: async ({ leafId }) => (leafId === "ld-plain" ? { text: "Think about wrapping a function.", source: "app" } : null),
+      explanationFor: async () => null,
+      shown: async () => undefined,
+      flag: async () => false,
+    };
+    const { server } = buildStack(root, { store, questions, priming });
+    try {
+      await server.ready;
+      const batch = (await (await fetch(new URL("/api/batch", server.url))).json()) as { leaves: Array<{ leafId: string; question: unknown; priming: unknown }> };
+      assert.deepEqual(batch.leaves.map((leaf) => leaf.leafId), ["ld-asked", "ld-plain"]);
+      assert.equal(batch.leaves[1]?.question, null);
+      assert.deepEqual(batch.leaves[1]?.priming, { text: "Think about wrapping a function.", source: "app" });
+      assert.equal("withoutQuestion" in batch, false);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/sync stores device events with the time graded on the device", async () => {
+  await withTreeDir(async (root) => {
+    const { log, server } = buildStack(root);
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/sync", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          events: [
+            { eventId: "dev-1", type: "grade", treeId: "t1", leafId: "ld-new", grade: "good", reviewedAt: "2026-12-10T08:00:00.000Z" },
+            { eventId: "dev-2", type: "reset", treeId: "t1", leafId: "ld-new", reviewedAt: "2026-12-10T09:00:00.000Z" },
+          ],
+        }),
+      });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { accepted: ["dev-1", "dev-2"] });
+      assert.deepEqual(await log.readAll(), [
+        { eventId: "dev-1", treeId: "t1", leafId: "ld-new", grade: "good", reviewedAt: "2026-12-10T08:00:00.000Z" },
+        { eventId: "dev-2", treeId: "t1", leafId: "ld-new", marker: "reset", reviewedAt: "2026-12-10T09:00:00.000Z" },
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/sync stores an event once when the device sends it again", async () => {
+  await withTreeDir(async (root) => {
+    const { log, server } = buildStack(root);
+    try {
+      await server.ready;
+      const send = (events: object[]) =>
+        fetch(new URL("/api/sync", server.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events }) });
+      const first = { eventId: "dev-1", type: "grade", treeId: "t1", leafId: "ld-new", grade: "good", reviewedAt: "2026-12-10T08:00:00.000Z" };
+      const second = { eventId: "dev-2", type: "grade", treeId: "t1", leafId: "ld-new", grade: "easy", reviewedAt: "2026-12-10T09:00:00.000Z" };
+      await send([first]);
+      const again = await send([first, second]);
+      assert.equal(again.status, 200);
+      assert.deepEqual(await again.json(), { accepted: ["dev-1", "dev-2"] });
+      const stored = await log.readAll();
+      assert.deepEqual(
+        stored.map((entry) => entry.eventId),
+        ["dev-1", "dev-2"],
+      );
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/sync answers 400 and stores nothing when any event is malformed", async () => {
+  await withTreeDir(async (root) => {
+    const { log, server } = buildStack(root);
+    try {
+      await server.ready;
+      const good = { eventId: "dev-1", type: "grade", treeId: "t1", leafId: "ld-new", grade: "good", reviewedAt: "2026-12-10T08:00:00.000Z" };
+      const post = (body: string) =>
+        fetch(new URL("/api/sync", server.url), { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(2000) });
+      const bad: Array<[string, string]> = [
+        ["not JSON", "{oops"],
+        ["no events list", JSON.stringify({})],
+        ["events not a list", JSON.stringify({ events: "x" })],
+        ["event not an object", JSON.stringify({ events: [null] })],
+        ["empty event id", JSON.stringify({ events: [{ ...good, eventId: "" }] })],
+        ["unknown type", JSON.stringify({ events: [{ ...good, type: "delete" }] })],
+        ["grade event without a grade", JSON.stringify({ events: [{ ...good, grade: undefined }] })],
+        ["unknown grade", JSON.stringify({ events: [{ ...good, grade: "super" }] })],
+        ["empty leaf id", JSON.stringify({ events: [{ ...good, leafId: "" }] })],
+        ["time that is not a date", JSON.stringify({ events: [{ ...good, reviewedAt: "yesterday" }] })],
+        ["one bad event beside a good one", JSON.stringify({ events: [good, { ...good, eventId: "dev-2", grade: "super" }] })],
+      ];
+      for (const [name, body] of bad) {
+        const res = await post(body);
+        assert.equal(res.status, 400, name);
+        assert.equal(typeof ((await res.json()) as { error: unknown }).error, "string", name);
+      }
+      assert.deepEqual(await log.readAll(), []);
     } finally {
       server.close();
     }
