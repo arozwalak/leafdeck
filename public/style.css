@@ -1,9 +1,21 @@
 body{margin:0;padding:max(env(safe-area-inset-top),14px) max(env(safe-area-inset-right),14px) 14px max(env(safe-area-inset-left),14px);background:#e8e6df;color:#161614;font:16px/1.5 Georgia,serif}
 h1{font-size:1.5rem}
-#trees{display:flex;flex-wrap:wrap;gap:8px}
-.treepair{display:flex}
-.treepair button+button{border-left:0}
-#trees button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:8px 14px;cursor:pointer}
+#bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#viewtoggle{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;border:0;background:none;color:inherit;cursor:pointer}
+.icon{display:inline-flex}
+.icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#trees{display:grid;gap:8px}
+#trees.grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#trees.list{grid-template-columns:minmax(0,1fr);gap:0}
+#trees>p{grid-column:1/-1;margin:0 0 8px}
+.tree-item{display:flex;align-items:stretch;min-width:0}
+.grid .tree-item{border:1px solid #161614}
+.list .tree-item{border-bottom:1px solid #a9a69c}
+.tree-item .open{display:flex;align-items:center;flex:1;min-width:0;min-height:44px;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:8px 14px;cursor:pointer}
+.tree-item .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .tree-item .open{padding-left:0}
+.grid .tree-item .name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere}
+.tree-item .edit{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;border:0;background:none;color:#6d6a61;cursor:pointer}
 #outline{margin-top:16px}
 #outline ul{padding-left:20px}
 .empty{color:#6d6a61}
@@ -14,7 +26,7 @@ h1{font-size:1.5rem}
 .grades button{flex:1;max-width:120px;border:1px solid #161614;background:none;color:inherit;font:inherit;padding:8px 0;cursor:pointer}
 
 /* One-card review: full-screen book page. */
-body.reviewing h1{display:none}
+body.reviewing #bar{display:none}
 body.reviewing{padding:0}
 .page{display:flex;flex-direction:column;min-height:100dvh;box-sizing:border-box;padding:max(env(safe-area-inset-top),12px) max(env(safe-area-inset-right),16px) max(env(safe-area-inset-bottom),12px) max(env(safe-area-inset-left),16px)}
 .head{display:flex;align-items:center;gap:4px;color:#6d6a61;font-variant:small-caps;border-bottom:1px solid #a9a69c;padding-bottom:8px}

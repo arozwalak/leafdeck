@@ -4,7 +4,7 @@
  *
  * @typedef {{ treeId: string, name: string }} TreeInfo
  */
-import { el } from "./dom.js";
+import { el, icon } from "./dom.js";
 import { addExtra, extraToday } from "./extra-allowance.js";
 import { showEditor } from "./editor.js";
 import { answerExplanation, canFlag, cardStep, createPrimerLoad } from "./priming-view.js";
@@ -12,6 +12,7 @@ import { answerLines, isReveal } from "./quiz-shape.js";
 import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
 import { Outbox } from "./outbox.js";
+import { otherMode, readViewMode, saveViewMode } from "./tree-view.js";
 import { ReviewSession } from "./review-session.js";
 
 const titleEl = document.getElementById("title");
@@ -31,7 +32,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "14";
+const BUILD = "15";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -136,24 +137,47 @@ async function showTreeList() {
   const { trees, offline } = await loadTrees();
   const warning = offline ? el("p", "warn", "Offline. Studying from the batch stored on this device.") : await backupWarning();
   syncSlot = el("p", "notice");
+  paintTrees(trees, offline, warning, readViewMode(localStorage));
+  void paintSync();
+}
+
+/** Draws the trees as a grid of tiles or a list of rows, and sets the toggle that switches between them. */
+function paintTrees(trees, offline, warning, mode) {
+  if (!(treesNav instanceof HTMLElement)) return;
+  treesNav.className = mode;
   treesNav.replaceChildren(
     ...(warning === null ? [] : [warning]),
-    syncSlot,
+    ...(syncSlot === null ? [] : [syncSlot]),
     ...trees.map((tree) => {
-      const button = el("button", "", tree.name);
-      button.type = "button";
-      button.onclick = () => void showReview(tree.treeId, tree.name);
-      const edit = el("button", "", "Edit");
-      edit.type = "button";
-      edit.setAttribute("aria-label", `Edit ${tree.name}`);
-      edit.onclick = () => void openEditor(tree);
-      const pair = el("div", "treepair");
-      pair.append(button);
-      if (!offline) pair.append(edit);
-      return pair;
+      const open = el("button", "open");
+      open.type = "button";
+      open.append(el("span", "name", tree.name));
+      open.onclick = () => void showReview(tree.treeId, tree.name);
+      const item = el("div", "tree-item");
+      item.append(open);
+      // The editor needs the server, so a pencil shows only online.
+      if (!offline) {
+        const edit = el("button", "edit");
+        edit.type = "button";
+        edit.setAttribute("aria-label", `Edit ${tree.name}`);
+        edit.append(icon("pencil"));
+        edit.onclick = () => void openEditor(tree);
+        item.append(edit);
+      }
+      return item;
     }),
   );
-  void paintSync();
+  const toggle = document.getElementById("viewtoggle");
+  if (toggle === null) return;
+  const next = otherMode(mode);
+  toggle.hidden = false;
+  toggle.setAttribute("aria-label", `Show as ${next}`);
+  // The icon shows the view that a tap switches to.
+  toggle.replaceChildren(icon(next === "list" ? "list" : "grid"));
+  toggle.onclick = () => {
+    saveViewMode(localStorage, next);
+    paintTrees(trees, offline, warning, next);
+  };
 }
 
 /** Opens the editor for one tree; Back returns to the tree list. */
