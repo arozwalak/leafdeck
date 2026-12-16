@@ -1,7 +1,7 @@
 // The cache holds the shell so the app starts without a network.
 // The network answers first, so edits reach the phone; the cache answers offline.
 // API calls always go to the network; paths of a login proxy in front of the app pass through.
-const CACHE = "leafdeck-12";
+const CACHE = "leafdeck-14";
 const SHELL = ["./", "style.css", "app.js", "review-session.js", "dom.js", "editor.js", "extra-allowance.js", "quiz-shape.js", "priming-view.js", "outbox.js", "offline-session.js", "offline-store.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {

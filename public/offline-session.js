@@ -1,7 +1,7 @@
 /**
  * Turns the stored batch into the cards of a review session. Pure: no DOM, no network.
  *
- * @typedef {{ eventId: string, type: "grade" | "reset" | "unreset", treeId: string, leafId: string, grade?: string, reviewedAt: string }} SyncEvent
+ * @typedef {{ eventId: string, type: "grade" | "reset" | "unreset", treeId: string, leafId: string, grade?: string, asked?: boolean, reviewedAt: string }} SyncEvent
  * @typedef {{ text: string, source: "yours" | "app" }} Text
  * @typedef {{ treeId: string, leafId: string, body: string, breadcrumb: readonly string[], stage: string, reason: "new" | "due", question: object | null, priming: Text | null, explanation: Text | null }} BatchLeaf
  * @typedef {{ generatedAt: string, trees: readonly { treeId: string, name: string }[], leaves: readonly BatchLeaf[] }} Batch

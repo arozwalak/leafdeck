@@ -2,7 +2,7 @@
  * The grades a device has given and the server has not heard yet.
  * Pure state: storage, fetch, ids and the clock come in through the constructor.
  *
- * @typedef {{ eventId: string, type: "grade" | "reset" | "unreset", treeId: string, leafId: string, grade?: string, reviewedAt: string }} SyncEvent
+ * @typedef {{ eventId: string, type: "grade" | "reset" | "unreset", treeId: string, leafId: string, grade?: string, asked?: boolean, reviewedAt: string }} SyncEvent
  * @typedef {{ load(): Promise<SyncEvent[]>, save(events: SyncEvent[]): Promise<void> }} OutboxStorage
  * @typedef {{ ok: true } | { ok: false, reason: "network" | "server" | "bad-answer" | "login" }} SyncResult
  * @typedef {{ storage: OutboxStorage, fetch: typeof fetch, newId: () => string, now: () => string }} OutboxOptions
@@ -46,7 +46,7 @@ export class Outbox {
 
   /**
    * Stores one event with its own id and the time on the device.
-   * @param {{ type: SyncEvent["type"], treeId: string, leafId: string, grade?: string }} input
+   * @param {{ type: SyncEvent["type"], treeId: string, leafId: string, grade?: string, asked?: boolean }} input
    * @returns {Promise<SyncEvent>}
    */
   async add(input) {

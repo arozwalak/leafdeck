@@ -31,7 +31,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "12";
+const BUILD = "14";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -632,7 +632,7 @@ async function press(session, treeId, treeName, grade) {
   if (res === null) {
     // No server: the grade waits in the outbox on this device.
     const outbox = await outboxReady;
-    saved = await outbox.add({ type: "grade", treeId, leafId: card.leafId, grade }).then(() => true, () => false);
+    saved = await outbox.add({ type: "grade", treeId, leafId: card.leafId, grade, asked: quizzes.get(card.leafId)?.quiz != null }).then(() => true, () => false);
     unsyncedCount = outbox.unsynced;
     if (!saved) notice = { leafId: card.leafId, text: "This grade could not be saved on the device." };
   } else if (saved) {

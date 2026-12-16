@@ -114,3 +114,11 @@ test("a database from before event ids keeps every row and then stores an event 
   await new SqliteReviewLog({ path }).append([synced]);
   assert.deepEqual(await new SqliteReviewLog({ path }).readAll(), [at(1), at(2), synced]);
 });
+
+test("append returns the entries it stored, without the ones it already held", async () => {
+  const log = new SqliteReviewLog({ path: await dbPath("stored.db") });
+  const synced: ReviewEvent = { ...at(1), eventId: "dev-1" };
+  assert.deepEqual(await log.append([synced, at(2)]), [synced, at(2)]);
+  const next: ReviewEvent = { ...at(3), eventId: "dev-3" };
+  assert.deepEqual(await log.append([synced, next, next]), [next]);
+});

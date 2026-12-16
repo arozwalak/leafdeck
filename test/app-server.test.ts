@@ -334,6 +334,7 @@ test("POST /api/sync answers 400 and stores nothing when any event is malformed"
         ["unknown grade", JSON.stringify({ events: [{ ...good, grade: "super" }] })],
         ["empty leaf id", JSON.stringify({ events: [{ ...good, leafId: "" }] })],
         ["time that is not a date", JSON.stringify({ events: [{ ...good, reviewedAt: "yesterday" }] })],
+        ["asked that is not a boolean", JSON.stringify({ events: [{ ...good, asked: "yes" }] })],
         ["one bad event beside a good one", JSON.stringify({ events: [good, { ...good, eventId: "dev-2", grade: "super" }] })],
       ];
       for (const [name, body] of bad) {
@@ -342,6 +343,50 @@ test("POST /api/sync answers 400 and stores nothing when any event is malformed"
         assert.equal(typeof ((await res.json()) as { error: unknown }).error, "string", name);
       }
       assert.deepEqual(await log.readAll(), []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/sync counts one question use for each new grade that was asked, and none for a repeat", async () => {
+  await withTreeDir(async (root) => {
+    const uses: string[] = [];
+    const questions: QuestionDesk = { questionFor: async () => null, used: async (leafId) => void uses.push(leafId), flag: async () => true };
+    const { server } = buildStack(root, { questions });
+    try {
+      await server.ready;
+      const send = (events: object[]) =>
+        fetch(new URL("/api/sync", server.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events }) });
+      const base = { type: "grade", treeId: "t1", grade: "good", reviewedAt: "2026-12-10T08:00:00.000Z" };
+      const asked = { ...base, eventId: "dev-1", leafId: "ld-asked", asked: true };
+      const plain = { ...base, eventId: "dev-2", leafId: "ld-plain", asked: false };
+      const silent = { ...base, eventId: "dev-3", leafId: "ld-silent" };
+      const marker = { eventId: "dev-4", type: "reset", treeId: "t1", leafId: "ld-reset", asked: true, reviewedAt: "2026-12-10T08:00:00.000Z" };
+      assert.equal((await send([asked, plain, silent, marker])).status, 200);
+      assert.deepEqual(uses, ["ld-asked"]);
+      assert.equal((await send([asked])).status, 200);
+      assert.deepEqual(uses, ["ld-asked"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/sync still answers 200 and keeps the grade when the use count fails", async () => {
+  await withTreeDir(async (root) => {
+    const questions: QuestionDesk = { questionFor: async () => null, used: async () => Promise.reject(new Error("disk")), flag: async () => true };
+    const { log, server } = buildStack(root, { questions });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/sync", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ events: [{ eventId: "dev-1", type: "grade", treeId: "t1", leafId: "ld-new", grade: "good", asked: true, reviewedAt: "2026-12-10T08:00:00.000Z" }] }),
+      });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { accepted: ["dev-1"] });
+      assert.equal((await log.readAll()).length, 1);
     } finally {
       server.close();
     }

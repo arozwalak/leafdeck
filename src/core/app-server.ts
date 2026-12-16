@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { Grade, LogEntry, ReviewLog } from "../ports/review-log.ts";
+import { isMarker, type Grade, type LogEntry, type ReviewLog } from "../ports/review-log.ts";
 import type { BackupStatus } from "../ports/backup-status.ts";
 import { backupHealth } from "./backup-health.ts";
 import type { ProviderKind } from "./provider-config.ts";
@@ -145,8 +145,14 @@ function textField(source: Record<string, unknown>, name: string): string | null
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** Checks one device event. Returns the log entry, or the first problem as text. */
-function readSyncEvent(raw: unknown, index: number): LogEntry | string {
+/** One checked device event: the log entry, and whether the card showed a question. */
+interface SyncEntry {
+  entry: LogEntry;
+  asked: boolean;
+}
+
+/** Checks one device event. Returns the entry, or the first problem as text. */
+function readSyncEvent(raw: unknown, index: number): SyncEntry | string {
   const where = `event ${index}`;
   if (typeof raw !== "object" || raw === null) return `${where} must be an object`;
   const event = raw as Record<string, unknown>;
@@ -158,24 +164,26 @@ function readSyncEvent(raw: unknown, index: number): LogEntry | string {
     return `${where} needs eventId, treeId, leafId and reviewedAt`;
   }
   if (Number.isNaN(Date.parse(reviewedAt))) return `${where} has a reviewedAt that is not a date`;
+  const asked = event["asked"];
+  if (asked !== undefined && typeof asked !== "boolean") return `${where} has an asked that is not true or false`;
   const base = { eventId, treeId, leafId, reviewedAt };
   const type = event["type"];
-  if (type === "reset" || type === "unreset") return { ...base, marker: type };
+  if (type === "reset" || type === "unreset") return { entry: { ...base, marker: type }, asked: false };
   if (type !== "grade") return `${where} has an unknown type`;
   const grade = event["grade"];
   if (typeof grade !== "string" || !(grade in GRADES)) return `${where} needs one of again hard good easy`;
-  return { ...base, grade: grade as Grade };
+  return { entry: { ...base, grade: grade as Grade }, asked: asked === true };
 }
 
 /** Checks the whole sync body. One bad event rejects the batch. */
-function readSyncEvents(body: Record<string, unknown> | null): LogEntry[] | string {
+function readSyncEvents(body: Record<string, unknown> | null): SyncEntry[] | string {
   const list = body?.["events"];
   if (!Array.isArray(list)) return "sync needs a list of events";
-  const entries: LogEntry[] = [];
+  const entries: SyncEntry[] = [];
   for (const [index, raw] of list.entries()) {
-    const entry = readSyncEvent(raw, index);
-    if (typeof entry === "string") return entry;
-    entries.push(entry);
+    const checked = readSyncEvent(raw, index);
+    if (typeof checked === "string") return checked;
+    entries.push(checked);
   }
   return entries;
 }
@@ -319,9 +327,16 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
       replyError(res, 400, events);
       return true;
     }
-    await options.log.append(events);
+    const stored = await options.log.append(events.map((event) => event.entry));
+    // A question wears out by use, as with an online grade. A repeat is not stored, so it does not count again.
+    const askedIds = new Set(events.filter((event) => event.asked).map((event) => event.entry.eventId));
+    for (const entry of stored) {
+      if (isMarker(entry) || !askedIds.has(entry.eventId)) continue;
+      // The grade is saved already; a lost use count only delays a fresh question.
+      await options.questions.used(entry.leafId).catch((error: unknown) => console.error(`use count failed: ${String(error)}`));
+    }
     res.writeHead(200, JSON_HEADERS);
-    res.end(JSON.stringify({ accepted: events.map((event) => event.eventId) }));
+    res.end(JSON.stringify({ accepted: events.map((event) => event.entry.eventId) }));
     return true;
   }
   const markerPath = method === "POST" ? /^\/api\/(reset|unreset)$/.exec(path) : null;

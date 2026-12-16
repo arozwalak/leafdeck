@@ -80,11 +80,12 @@ export class SqliteReviewLog implements ReviewLog {
     }
   }
 
-  async append(entries: readonly LogEntry[]): Promise<void> {
+  async append(entries: readonly LogEntry[]): Promise<LogEntry[]> {
     for (const entry of entries) {
       const problem = validate(entry);
       if (problem !== "") throw new Error(`invalid review event: ${problem}`);
     }
+    const stored: LogEntry[] = [];
     this.db.exec("BEGIN");
     try {
       const insert = this.db.prepare(
@@ -97,8 +98,10 @@ export class SqliteReviewLog implements ReviewLog {
         const eventId = entry.eventId ?? null;
         if (isMarker(entry)) insert.run(entry.treeId, entry.leafId, entry.marker, null, entry.reviewedAt, eventId);
         else insert.run(entry.treeId, entry.leafId, "grade", entry.grade, entry.reviewedAt, eventId);
+        stored.push(entry);
       }
       this.db.exec("COMMIT");
+      return stored;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;

@@ -57,3 +57,41 @@ test("explanation writes keep the safe-write rules: conflict on a change mid-edi
     await assert.rejects(store.setExplanation({ treeId: "t", leafId: "ld-bbbbbb", text: "- bullet" }), (e: unknown) => e instanceof VaultEditError && e.kind === "invalid");
   });
 });
+
+const TWO_LEAVES = `# Tree
+
+- JavaScript ^ld-aaaaaa
+  - const is fixed ^ld-bbbbbb
+  - let can change ^ld-cccccc
+`;
+
+test("the app's own explanation writes do not block each other, so a batch can prime many leaves of one tree", async () => {
+  await withVault(async ({ root, make }) => {
+    await writeFile(join(root, "t.md"), TWO_LEAVES, "utf8");
+    const old = new Date(Date.now() - 120_000);
+    await utimes(join(root, "t.md"), old, old);
+    const store = make({ quietMs: 30_000 });
+    await store.setExplanation({ treeId: "t", leafId: "ld-bbbbbb", text: "First text." });
+    await store.setExplanation({ treeId: "t", leafId: "ld-cccccc", text: "Second text." });
+    const leaves = (await store.readTree("t")).leaves;
+    assert.equal(leaves.find((row) => row.id === "ld-bbbbbb")?.explanation, "First text.");
+    assert.equal(leaves.find((row) => row.id === "ld-cccccc")?.explanation, "Second text.");
+  });
+});
+
+test("an edit by someone else after the app's own write still blocks the next write", async () => {
+  await withVault(async ({ root, make }) => {
+    await writeFile(join(root, "t.md"), TWO_LEAVES, "utf8");
+    const old = new Date(Date.now() - 120_000);
+    await utimes(join(root, "t.md"), old, old);
+    const store = make({ quietMs: 30_000 });
+    await store.setExplanation({ treeId: "t", leafId: "ld-bbbbbb", text: "First text." });
+    // A person types in the note: the text and the time change.
+    const typed = (await readFile(join(root, "t.md"), "utf8")) + "- Typed just now\n";
+    await writeFile(join(root, "t.md"), typed, "utf8");
+    const recent = new Date(Date.now() - 5_000);
+    await utimes(join(root, "t.md"), recent, recent);
+    await assert.rejects(store.setExplanation({ treeId: "t", leafId: "ld-cccccc", text: "Second text." }), (e: unknown) => e instanceof VaultEditError && e.kind === "conflict");
+    assert.equal(await readFile(join(root, "t.md"), "utf8"), typed);
+  });
+});

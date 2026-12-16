@@ -4,11 +4,14 @@ import type { LogEntry, ReviewLog } from "../../ports/review-log.ts";
 export class MemoryReviewLog implements ReviewLog {
   private readonly events: LogEntry[] = [];
 
-  async append(newEvents: readonly LogEntry[]): Promise<void> {
+  async append(newEvents: readonly LogEntry[]): Promise<LogEntry[]> {
+    const stored: LogEntry[] = [];
     for (const event of newEvents) {
       if (event.eventId !== undefined && this.events.some((known) => known.eventId === event.eventId)) continue;
       this.events.push(event);
+      stored.push(event);
     }
+    return stored;
   }
 
   async readAll(): Promise<LogEntry[]> {

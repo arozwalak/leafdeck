@@ -47,8 +47,9 @@ export interface ReviewLog {
   /**
    * Adds every entry in the given order. Rejects the call if any entry is malformed.
    * An entry whose eventId is already stored is skipped, so a device may send it again.
+   * Returns the entries it stored, in the given order.
    */
-  append(events: readonly LogEntry[]): Promise<void>;
+  append(events: readonly LogEntry[]): Promise<LogEntry[]>;
   /** Returns every stored entry in append order. */
   readAll(): Promise<LogEntry[]>;
 }

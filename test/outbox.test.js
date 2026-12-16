@@ -203,3 +203,15 @@ test("pending lists the unsynced events, oldest first, as a copy", async () => {
   outbox.pending.pop();
   assert.equal(outbox.unsynced, 2);
 });
+
+test("a grade keeps its asked flag, so the server can count the question use", async () => {
+  const { fetch, calls } = answering(["e1", "e2"]);
+  const { open } = build({ fetch });
+  const outbox = await open();
+  const asked = await outbox.add({ type: "grade", treeId: "t1", leafId: "js-1", grade: "good", asked: true });
+  const plain = await outbox.add({ type: "grade", treeId: "t1", leafId: "py-1", grade: "good", asked: false });
+  assert.equal(asked.asked, true);
+  assert.equal(plain.asked, false);
+  await outbox.sync();
+  assert.deepEqual(calls[0].body.events.map((event) => event.asked), [true, false]);
+});

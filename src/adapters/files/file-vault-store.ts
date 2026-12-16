@@ -126,6 +126,8 @@ export class FileVaultStore implements VaultStore, TreeEditor, ExplanationEditor
   private readonly newId: () => string;
   private readonly beforeCommit: (() => Promise<void>) | undefined;
   private readonly quietMs: number;
+  /** The file time that each tree had right after the app's own last write. A person did not change a file with that time. */
+  private readonly ownWrites = new Map<string, number>();
   /** Tail of the edit queue: edits run one at a time. */
   private pending: Promise<void> = Promise.resolve();
 
@@ -181,7 +183,8 @@ export class FileVaultStore implements VaultStore, TreeEditor, ExplanationEditor
   private async changedRecently(treeId: string): Promise<boolean> {
     const path = this.pathOf(treeId);
     const info = path === null ? null : await stat(path).catch(() => null);
-    return this.quietMs > 0 && info !== null && Date.now() - info.mtimeMs < this.quietMs;
+    if (info === null || info.mtimeMs === this.ownWrites.get(treeId)) return false;
+    return this.quietMs > 0 && Date.now() - info.mtimeMs < this.quietMs;
   }
 
   /** Queues one edit behind the earlier ones. A failed edit does not block the next. */
@@ -211,6 +214,8 @@ export class FileVaultStore implements VaultStore, TreeEditor, ExplanationEditor
     try {
       await writeFile(temp, markdown, "utf8");
       await rename(temp, path);
+      const written = await stat(path).catch(() => null);
+      if (written !== null) this.ownWrites.set(treeId, written.mtimeMs);
     } catch (error) {
       await unlink(temp).catch(() => undefined);
       throw error;
