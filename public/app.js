@@ -13,6 +13,9 @@ import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
 import { decideUpdate, healApp, readServerBuild } from "./app-update.js";
 import { notesAvailable, showExtract } from "./extract-screen.js";
+import { capRow, pictureList } from "./picture-dom.js";
+import { PICTURE_CACHE, pictureUsage, syncPictures } from "./picture-store.js";
+import { readCapMb, readPictures } from "./picture-view.js";
 import { Outbox } from "./outbox.js";
 import { otherMode, readViewMode, saveViewMode } from "./tree-view.js";
 import { ReviewSession } from "./review-session.js";
@@ -34,7 +37,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "17";
+const BUILD = "18";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -80,7 +83,10 @@ function syncNow() {
     const taken = before.filter((event) => !left.has(event.eventId));
     // The stored batch does not know these grades yet: keep their leaves out of offline study.
     if (taken.length > 0) settled.add(taken, Date.now());
-    if (lastSync.ok) await refreshBatch();
+    if (lastSync.ok) {
+      await refreshBatch();
+      await refreshPictures();
+    }
     paintSync();
   })().finally(() => {
     syncRun = null;
@@ -103,6 +109,27 @@ function refreshBatch() {
     batchRun = null;
   });
   return batchRun;
+}
+
+/** The pictures sync in progress, and what the last one skipped for the cap. */
+let pictureRun = null;
+let skippedPictures = 0;
+
+/** Makes the device keep the pictures of the stored batch, up to the cap. Any failure keeps what is saved. */
+function refreshPictures() {
+  if (pictureRun !== null) return pictureRun;
+  const batch = batches.load();
+  if (batch === null || !Array.isArray(batch.leaves) || !("caches" in window)) return Promise.resolve();
+  pictureRun = (async () => {
+    const cache = await caches.open(PICTURE_CACHE);
+    const result = await syncPictures({ leaves: batch.leaves, cache, storage: localStorage, fetchFn: (url, init) => fetch(url, init), capBytes: readCapMb(localStorage) * 1024 * 1024 });
+    skippedPictures = result.skipped.length;
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      pictureRun = null;
+    });
+  return pictureRun;
 }
 
 /** How many grades wait for the server. Zero before the outbox has opened. */
@@ -145,6 +172,7 @@ async function showTreeList() {
   paintTrees(trees, offline, warning, readViewMode(localStorage));
   void paintSync();
   if (!offline) void offerExtract(view);
+  offerPictureCap(view);
 }
 
 /** Whether the server offers notes: asked once per page load. Null until it answered. */
@@ -158,6 +186,21 @@ async function offerExtract(shownView) {
   button.type = "button";
   button.onclick = () => void openExtract();
   outline.append(button);
+}
+
+/** Adds the offline pictures row under the trees, when the stored batch has pictures. */
+function offerPictureCap(shownView) {
+  const batch = batches.load();
+  const hasPictures = Array.isArray(batch?.leaves) && batch.leaves.some((leaf) => readPictures(leaf.pictures).length > 0);
+  if (!hasPictures || view !== shownView || !(outline instanceof HTMLElement)) return;
+  outline.append(
+    capRow({
+      storage: localStorage,
+      usedBytes: pictureUsage(localStorage),
+      skipped: skippedPictures,
+      onChange: () => void refreshPictures().then(() => void showTreeList()),
+    }),
+  );
 }
 
 /** Opens the note extraction flow; Back returns to the tree list. */
@@ -374,6 +417,8 @@ function draw(session, treeId, treeName) {
     for (const line of answerLines(quiz, card.body)) body.append(el("p", "answer", line));
     const explanation = answerExplanation(primer);
     if (explanation !== null) body.append(el("p", "explain", explanation.text));
+    const answerPictures = pictureList(primer.primer?.pictures ?? [], (url, init) => fetch(url, init));
+    if (answerPictures !== null) body.append(answerPictures);
     body.append(startOverButton(session, treeId, treeName, card.leafId));
   }
 
@@ -399,7 +444,7 @@ function loadPrimer(treeId, card) {
   const known = primers.get(card.leafId);
   if (known !== undefined) return known;
   if (card.offline === true) {
-    const stored = { done: true, primer: { priming: card.priming, explanation: card.explanation }, acknowledged: false, promise: Promise.resolve() };
+    const stored = { done: true, primer: { priming: card.priming, explanation: card.explanation, pictures: readPictures(card.pictures) }, acknowledged: false, promise: Promise.resolve() };
     primers.set(card.leafId, stored);
     return stored;
   }
@@ -413,6 +458,8 @@ function primerBody(session, treeId, treeName, card, primer) {
   const priming = primer.primer.priming;
   const body = el("div", "body primer");
   body.append(el("p", "trail", card.breadcrumb.join(" › ")), el("h2", "prompt", "Before you answer"), el("p", "primertext", priming.text));
+  const primerPictures = pictureList(primer.primer.pictures, (url, init) => fetch(url, init));
+  if (primerPictures !== null) body.append(primerPictures);
   if (canFlag(priming) && card.offline !== true) body.append(primerFlagControl(session, treeId, treeName, card, primer));
   return body;
 }
@@ -478,7 +525,7 @@ function primerFlagControl(session, treeId, treeName, card, primer) {
     primerFlagging = null;
     if (reply?.flagged === true) {
       // The text is gone from the note: go on to the question without it.
-      primer.primer = { priming: null, explanation: null };
+      primer.primer = { priming: null, explanation: null, pictures: primer.primer?.pictures ?? [] };
       primer.acknowledged = true;
       recordPrimed(treeId, card.leafId);
       notice = { leafId: card.leafId, text: "Text flagged." };

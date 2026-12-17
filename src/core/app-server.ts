@@ -13,6 +13,9 @@ import type { BatchService } from "./batch-service.ts";
 import type { ApplyItem, ApplyService } from "./apply-service.ts";
 import { ExtractionError, type ExtractionService } from "./extraction-service.ts";
 import { NoteError, type NoteSource } from "../ports/note-source.ts";
+import { PictureError, type PictureFailure } from "../ports/picture-source.ts";
+import type { PictureCatalog } from "./picture-catalog.ts";
+import type { PictureService } from "./picture-service.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
 /** What the server needs from the question service. */
@@ -23,6 +26,9 @@ export type PrimingDesk = Pick<PrimingService, "primingFor" | "explanationFor" |
 
 /** What the server needs from the batch service. */
 export type BatchDesk = Pick<BatchService, "build">;
+
+/** What the server needs from the picture service. */
+export type PictureDesk = Pick<PictureService, "get">;
 
 /** What the server needs from the note source. */
 export type NotesDesk = Pick<NoteSource, "listNotes">;
@@ -56,6 +62,10 @@ export interface AppServerOptions {
   priming: PrimingDesk;
   /** Builds the batch a device studies offline. Injected at the composition root. */
   batch: BatchDesk;
+  /** Serves the shrunk pictures of the vault. Absent when no vault folder is set: the picture path answers 501. */
+  pictures?: PictureDesk;
+  /** Lists the pictures of a leaf for the primer. Absent: no leaf has pictures. */
+  catalog?: Pick<PictureCatalog, "picturesFor">;
   /** Lists the notes of the vault. Absent when no vault folder is set: the notes paths answer 501. */
   notes?: NotesDesk;
   /** Turns a note into proposed leaves. Absent together with `notes`. */
@@ -129,6 +139,36 @@ async function replyEdit(res: ServerResponse, edit: Promise<unknown>): Promise<v
   );
 }
 
+/** Status codes for a picture that cannot be served. */
+const PICTURE_STATUS: Readonly<Record<PictureFailure, number>> = { "not-found": 404, "not-ready": 503, "too-large": 413, "bad-file": 422 };
+
+/** The picture name in a "/api/picture/<name>" path. An empty or broken name gives "", which is never found. */
+function readPictureName(path: string): string {
+  try {
+    return decodeURIComponent(path.slice("/api/picture/".length));
+  } catch {
+    return "";
+  }
+}
+
+/** Sends a picture, or an error with a status and a kind that the card can show. */
+async function replyPicture(res: ServerResponse, job: Promise<{ bytes: Uint8Array; mime: string }>): Promise<void> {
+  await job.then(
+    (picture) => {
+      const headers: Record<string, string> = { "Content-Type": picture.mime, "Content-Length": String(picture.bytes.length), "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff" };
+      // An svg that someone opens on its own must not run scripts.
+      if (picture.mime === "image/svg+xml") headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+      res.writeHead(200, headers);
+      res.end(Buffer.from(picture.bytes));
+    },
+    (error: unknown) => {
+      const kind = error instanceof PictureError ? error.kind : null;
+      res.writeHead(kind === null ? 500 : PICTURE_STATUS[kind], JSON_HEADERS);
+      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error), kind: kind ?? "failed" }));
+    },
+  );
+}
+
 function replyError(res: ServerResponse, status: number, message: string): void {
   res.writeHead(status, JSON_HEADERS);
   res.end(JSON.stringify({ error: message }));
@@ -149,9 +189,9 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown> |
   }
 }
 
-/** A row without the fields that came after the first release: explanation, priming tag and source. */
+/** A row without the fields that came after the first release: explanation, priming tag, source and pictures. */
 function oldRowShape(row: LeafRow): LeafRow {
-  const { explanation: _explanation, primingTag: _primingTag, source: _source, ...rest } = row;
+  const { explanation: _explanation, primingTag: _primingTag, source: _source, pictures: _pictures, ...rest } = row;
   return rest;
 }
 
@@ -271,6 +311,14 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
   }
   if (method === "GET" && path === "/api/batch") {
     await replyJson(res, options.batch.build());
+    return true;
+  }
+  if (method === "GET" && path.startsWith("/api/picture/")) {
+    if (options.pictures === undefined) {
+      replyError(res, 501, "pictures are not set up: set LEAFDECK_VAULT");
+      return true;
+    }
+    await replyPicture(res, options.pictures.get(readPictureName(path)));
     return true;
   }
   if (method === "GET" && path === "/api/notes") {
@@ -393,7 +441,8 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
       res,
       (async () => {
         const priming = await options.priming.primingFor({ treeId, leafId });
-        return { priming, explanation: await options.priming.explanationFor({ treeId, leafId }) };
+        const explanation = await options.priming.explanationFor({ treeId, leafId });
+        return { priming, explanation, pictures: (await options.catalog?.picturesFor({ treeId, leafId })) ?? [] };
       })(),
     );
     return true;

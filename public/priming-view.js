@@ -1,8 +1,10 @@
+import { readPictures } from "./picture-view.js";
+
 /**
  * What a card shows around its priming. Pure state: no DOM, no network.
  *
  * @typedef {{ text: string, source: "yours" | "app" }} PrimerText
- * @typedef {{ priming: PrimerText | null, explanation: PrimerText | null }} Primer
+ * @typedef {{ priming: PrimerText | null, explanation: PrimerText | null, pictures: import("./picture-view.js").Picture[] }} Primer
  * @typedef {{ done: boolean, primer: Primer | null, acknowledged: boolean }} PrimerLoad
  */
 
@@ -59,10 +61,10 @@ export function createPrimerLoad(fetchFn, treeId, leafId, waitMs) {
   load.promise = fetchFn(`/api/primer?${query}`, { signal: AbortSignal.timeout(waitMs) })
     .then((res) => (res.ok ? res.json() : null))
     .then((body) => {
-      load.primer = { priming: readText(body?.priming), explanation: readText(body?.explanation) };
+      load.primer = { priming: readText(body?.priming), explanation: readText(body?.explanation), pictures: readPictures(body?.pictures) };
     })
     .catch(() => {
-      load.primer = { priming: null, explanation: null };
+      load.primer = { priming: null, explanation: null, pictures: [] };
     })
     .finally(() => {
       load.done = true;

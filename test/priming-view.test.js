@@ -42,7 +42,7 @@ test("the loader asks /api/primer with the leaf, and holds the reply once it is 
   assert.equal(cardStep(primer), "wait");
   await primer.promise;
   assert.equal(primer.done, true);
-  assert.deepEqual(primer.primer, { priming: APP, explanation: APP });
+  assert.deepEqual(primer.primer, { priming: APP, explanation: APP, pictures: [] });
   assert.equal(primer.acknowledged, false);
   assert.deepEqual(asked, [{ url: "/api/primer?treeId=js+tree&leafId=ld-1", hasSignal: true }]);
 });
@@ -60,7 +60,20 @@ test("any failure skips priming: server error, network error, timeout, a reply o
     const primer = createPrimerLoad(fetchFn, "t", "l", 8000);
     await primer.promise;
     assert.equal(primer.done, true);
-    assert.deepEqual(primer.primer, { priming: null, explanation: null });
+    assert.deepEqual(primer.primer, { priming: null, explanation: null, pictures: [] });
     assert.equal(cardStep(primer), "card");
   }
+});
+
+test("the primer carries the pictures of the leaf, and a bad list gives none", async () => {
+  const links = [{ name: "a.png", url: "/api/picture/a.png", alt: "Scope" }];
+  const ok = createPrimerLoad(async () => ({ ok: true, json: async () => ({ priming: null, explanation: null, pictures: links }) }), "t1", "l1", 1000);
+  await ok.promise;
+  assert.deepEqual(ok.primer?.pictures, links);
+  const bad = createPrimerLoad(async () => ({ ok: true, json: async () => ({ priming: null, explanation: null, pictures: "no" }) }), "t1", "l1", 1000);
+  await bad.promise;
+  assert.deepEqual(bad.primer?.pictures, []);
+  const failed = createPrimerLoad(async () => Promise.reject(new Error("offline")), "t1", "l1", 1000);
+  await failed.promise;
+  assert.deepEqual(failed.primer, { priming: null, explanation: null, pictures: [] });
 });

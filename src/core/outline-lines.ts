@@ -3,6 +3,8 @@
  * so a line that one skips is a line that the other never changes.
  */
 
+import type { PictureRef } from "../ports/vault-store.ts";
+
 export interface OutlineLine {
   /** "content" can hold bullets, "code" is a fenced block, "skip" is front matter or a rule. */
   kind: "content" | "code" | "skip";
@@ -53,3 +55,18 @@ export function readSourceLine(line: string): string | null {
 export function sourceLineOf(title: string): string {
   return `From [[${title}]]`;
 }
+
+/** A whole line that holds one embed of an image file: "![[name.png|alt text|300]]". */
+const PICTURE_LINE = /^\s*!\[\[([^[\]|#^]+\.(?:png|jpe?g|gif|webp|svg))((?:\|[^[\]|]*)*)\]\]\s*$/i;
+/** A size after the bar: "300" or "300x200". The card ignores it. */
+const SIZE = /^\d+(x\d+)?$/;
+
+/** The picture in a line, or null when the line is something else. An embed of a note or a pdf is not a picture. */
+export function readPictureLine(line: string): PictureRef | null {
+  const match = PICTURE_LINE.exec(line);
+  if (match === null) return null;
+  const name = (match[1] ?? "").trim();
+  const parts = (match[2] ?? "").split("|").slice(1).map((part) => part.trim());
+  return { name, alt: parts.find((part) => part !== "" && !SIZE.test(part)) ?? "" };
+}
+

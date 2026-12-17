@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 
 import { addLeafPath, clearExplanation, rewordLeaf, setExplanation, stampIds } from "../../core/outline-edit.ts";
-import { classifyLines, readSourceLine, widthOf } from "../../core/outline-lines.ts";
+import { classifyLines, readPictureLine, readSourceLine, widthOf } from "../../core/outline-lines.ts";
 import { parsePrimingTag, PRIMING_TAG } from "../../core/priming-tags.ts";
 import { parseQuestionTag, QUESTION_TAG } from "../../core/question-tags.ts";
 import type { ExplanationEditor } from "../../ports/explanation-editor.ts";
 import { VaultEditError, type TreeEditor } from "../../ports/tree-editor.ts";
-import type { LeafRow, QuestionTag, TreeInfo, TreeSnapshot, VaultStore } from "../../ports/vault-store.ts";
+import type { LeafRow, PictureRef, QuestionTag, TreeInfo, TreeSnapshot, VaultStore } from "../../ports/vault-store.ts";
 export interface FileVaultStoreOptions {
   /** Directory that holds one markdown file per tree. */
   root: string;
@@ -81,6 +81,7 @@ function parseOutline(markdown: string): LeafRow[] {
   // Detail text per row, and the indent of the bullet that owns the lines read next.
   const details = new Map<LeafRow, string[]>();
   const sources = new Map<LeafRow, string>();
+  const pictures = new Map<LeafRow, PictureRef[]>();
   let ownerIndent = 0;
 
   const kinds = classifyLines(lines);
@@ -95,7 +96,9 @@ function parseOutline(markdown: string): LeafRow[] {
         if (detailId !== null && last !== undefined && last.id === null) last.id = detailId;
         const text = line.replace(BLOCK_ID, "").trim();
         const source = readSourceLine(text);
+        const picture = readPictureLine(text);
         if (last !== undefined && source !== null && widthOf(line) > ownerIndent) sources.set(last, source);
+        else if (last !== undefined && picture !== null && widthOf(line) > ownerIndent) pictures.set(last, [...(pictures.get(last) ?? []), picture]);
         else if (last !== undefined && text !== "" && widthOf(line) > ownerIndent) details.set(last, [...(details.get(last) ?? []), text]);
       }
       continue;
@@ -121,6 +124,7 @@ function parseOutline(markdown: string): LeafRow[] {
   }
   for (const [row, lines] of details) row.explanation = lines.join("\n");
   for (const [row, title] of sources) row.source = title;
+  for (const [row, list] of pictures) row.pictures = list;
   return rows;
 }
 

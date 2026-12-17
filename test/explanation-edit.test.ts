@@ -90,3 +90,63 @@ test("clearExplanation moves a detail-line block id up to the bullet", () => {
   assert.equal(clearExplanation(alone, "ld-7"), "- Root ^ld-1\n  - Lithium is avoided ^ld-7\n");
   assert.throws(() => clearExplanation(BASE, "ld-404"), (e: unknown) => e instanceof VaultEditError && e.kind === "unknown");
 });
+
+const WITH_PICTURES = `- JavaScript ^ld-1
+  - A closure keeps its scope ^ld-2
+    Old text.
+    ![[scope.png|Scope chain]]
+    ![[98 Attachments/heap.jpg|300]]
+    From [[JavaScript notes]]
+  - let is mutable ^ld-3
+`;
+
+test("setExplanation keeps the picture lines, after the new text and before the source line", () => {
+  const out = setExplanation(WITH_PICTURES, "ld-2", "New text.");
+  assert.equal(
+    out,
+    `- JavaScript ^ld-1
+  - A closure keeps its scope ^ld-2
+    New text.
+    ![[scope.png|Scope chain]]
+    ![[98 Attachments/heap.jpg|300]]
+    From [[JavaScript notes]]
+  - let is mutable ^ld-3
+`,
+  );
+});
+
+test("clearExplanation keeps the picture lines and the source line", () => {
+  const out = clearExplanation(WITH_PICTURES, "ld-2");
+  assert.equal(
+    out,
+    `- JavaScript ^ld-1
+  - A closure keeps its scope ^ld-2
+    ![[scope.png|Scope chain]]
+    ![[98 Attachments/heap.jpg|300]]
+    From [[JavaScript notes]]
+  - let is mutable ^ld-3
+`,
+  );
+});
+
+test("setExplanation on a leaf that has only a picture writes the text before it", () => {
+  const out = setExplanation(`- JS ^ld-1\n  - Closure ^ld-2\n    ![[scope.png]]\n`, "ld-2", "It keeps its scope.");
+  assert.equal(out, `- JS ^ld-1\n  - Closure ^ld-2\n    It keeps its scope.\n    ![[scope.png]]\n`);
+});
+
+test("a block id on its own line stays the last line of the explanation, after the pictures", () => {
+  const out = setExplanation(`- JS ^ld-1\n  - Closure\n    Old text.\n    ![[scope.png]]\n    ^ld-2\n`, "ld-2", "New text.");
+  assert.equal(out, `- JS ^ld-1\n  - Closure\n    New text.\n    ![[scope.png]]\n    ^ld-2\n`);
+});
+
+test("a block id written after a picture stays on the leaf when the explanation changes", () => {
+  const set = setExplanation(`- JS ^ld-1\n  - Closure\n    Old text.\n    ![[scope.png]] ^ld-2\n`, "ld-2", "New text.");
+  assert.equal(set, `- JS ^ld-1\n  - Closure\n    New text. ^ld-2\n    ![[scope.png]]\n`);
+  const cleared = clearExplanation(`- JS ^ld-1\n  - Closure\n    Old text.\n    ![[scope.png]] ^ld-2\n`, "ld-2");
+  assert.equal(cleared, `- JS ^ld-1\n  - Closure ^ld-2\n    ![[scope.png]]\n`);
+});
+
+test("an embed of a note is explanation text, so a change replaces it", () => {
+  const out = setExplanation(`- JS ^ld-1\n  - Closure ^ld-2\n    ![[Closure notes]]\n`, "ld-2", "New text.");
+  assert.equal(out, `- JS ^ld-1\n  - Closure ^ld-2\n    New text.\n`);
+});

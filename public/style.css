@@ -89,3 +89,13 @@ button.extract{display:block;margin:16px 0 0;border:1px solid #161614;background
 .extract .bar button,.extract .primary,.extract .move button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:0 14px;min-height:44px;cursor:pointer}
 .extract .bar .primary,.extract button.primary{background:#161614;color:#e8e6df}
 .extract .bar button:disabled{opacity:.4;cursor:default}
+.pictures{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+.picture{margin:0}
+.picture img{display:block;width:100%;height:auto;border:1px solid #a9a69c;cursor:zoom-in}
+.picture-problem{margin:0;padding:10px;border:1px dashed #a9a69c;color:#6d6a61;font-size:.9rem}
+.lightbox{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:#161614;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.lightbox img{max-width:100%;max-height:100%;object-fit:contain}
+.lightbox .close{position:absolute;top:env(safe-area-inset-top);right:env(safe-area-inset-right);min-width:48px;min-height:48px;border:0;background:none;color:#e8e6df;font:inherit;font-size:2rem;cursor:pointer}
+.picturecap{margin:16px 0 0;color:#6d6a61;font-size:.9rem}
+.picturecap select{font:inherit;font-size:16px;margin-left:4px;padding:4px;border:1px solid #161614;background:none;color:inherit}
+.picturecap .skipped{color:#8a3b2e}

@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 
 import { FileNoteSource } from "./adapters/files/file-note-source.ts";
+import { FilePictureCache } from "./adapters/files/file-picture-cache.ts";
+import { FilePictureSource } from "./adapters/files/file-picture-source.ts";
+import { SipsImageResizer } from "./adapters/sips/sips-image-resizer.ts";
 import { FileVaultStore } from "./adapters/files/file-vault-store.ts";
 import { FileBackupStatus } from "./adapters/files/file-backup-status.ts";
 import { FileQuestionTypeSource } from "./adapters/files/file-question-type-source.ts";
@@ -17,6 +20,8 @@ import { readPrimingConfig } from "./core/priming-rules.ts";
 import { PrimingService } from "./core/priming-service.ts";
 import { ApplyService } from "./core/apply-service.ts";
 import { ExtractionService } from "./core/extraction-service.ts";
+import { PictureCatalog } from "./core/picture-catalog.ts";
+import { PictureService } from "./core/picture-service.ts";
 import { QuestionService } from "./core/question-service.ts";
 import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
@@ -66,10 +71,16 @@ const priming = new PrimingService({
   writer: new AiPrimingWriter(provider),
   config: readPrimingConfig(process.env),
 });
-const batch = new BatchService({ store, queue, editor: store, questions, priming });
+const catalog = new PictureCatalog({ store });
+const batch = new BatchService({ store, queue, editor: store, questions, priming, catalog });
 // Notes for extraction come from the vault folder. Without LEAFDECK_VAULT the notes paths stay off.
 const notesRoot = stopOnConfigError(() => readNotesRoot(process.env, { isDirectory, home: homedir() }));
 const notes = notesRoot === null ? undefined : new FileNoteSource({ root: notesRoot, skipFolders: [treesDir] });
+// Pictures come from the same vault folder. Shrunk copies live next to the database.
+const pictures =
+  notesRoot === null
+    ? undefined
+    : new PictureService({ source: new FilePictureSource({ root: notesRoot }), resizer: new SipsImageResizer(), cache: new FilePictureCache({ dir: join(dirname(dbPath), "picture-cache") }) });
 const settled = new SqliteSettledStore({ path: dbPath });
 const extraction = notes === undefined ? undefined : new ExtractionService({ notes, vault: store, provider, settled });
 const apply = notes === undefined ? undefined : new ApplyService({ notes, editor: store, explanations: store, settled });
@@ -86,6 +97,8 @@ const server = startAppServer({
   priming,
   batch,
   ai: { provider: providerConfig.kind, model: providerConfig.model },
+  catalog,
+  ...(pictures === undefined ? {} : { pictures }),
   ...(notes === undefined || extraction === undefined || apply === undefined ? {} : { notes, extraction, apply }),
 });
 

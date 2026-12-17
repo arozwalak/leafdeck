@@ -1,5 +1,5 @@
 import { VaultEditError } from "../ports/tree-editor.ts";
-import { classifyLines, readSourceLine, sourceLineOf, widthOf } from "./outline-lines.ts";
+import { classifyLines, readPictureLine, readSourceLine, sourceLineOf, widthOf } from "./outline-lines.ts";
 
 /** One block id at the end of a line, the same shape the reader accepts. */
 const BLOCK_ID = /\s\^([a-z0-9-]+)\s*$/;
@@ -250,13 +250,13 @@ export function setExplanation(markdown: string, leafId: string, text: string): 
   const written = clean.map((line) => `${indent}${line}`);
   const old = lines.slice(range.first, range.count + range.first);
   const marked = old.find((line) => BLOCK_ID.test(line));
-  // The source line is not part of the explanation: it stays after the new lines.
+  // Picture lines and the source line are not part of the explanation: they stay after the new text.
   const sources = old.filter((line) => readSourceLine(line) !== null);
-  if (marked !== undefined) {
-    const id = BLOCK_ID.exec(marked)?.[0].trim() ?? "";
-    if (marked.replace(BLOCK_ID, "").trim() === "") written.push(`${indent}${id}`);
-    else written[written.length - 1] += ` ${id}`;
-  }
+  const pictures = old.filter((line) => readPictureLine(line.replace(BLOCK_ID, "")) !== null);
+  const idOnly = marked !== undefined && marked.replace(BLOCK_ID, "").trim() === "";
+  if (marked !== undefined && !idOnly) written[written.length - 1] += ` ${BLOCK_ID.exec(marked)?.[0].trim() ?? ""}`;
+  written.push(...pictures.map((line) => `${indent}${line.replace(BLOCK_ID, "").trim()}`));
+  if (marked !== undefined && idOnly) written.push(`${indent}${BLOCK_ID.exec(marked)?.[0].trim() ?? ""}`);
   written.push(...sources.map((line) => `${indent}${line.trim()}`));
   lines.splice(range.first, range.count, ...written);
   return lines.join("\n");
@@ -273,7 +273,8 @@ export function clearExplanation(markdown: string, leafId: string): string {
   const marked = old.find((line) => BLOCK_ID.test(line));
   const bullet = lines[index] ?? "";
   if (marked !== undefined && !BLOCK_ID.test(bullet)) lines[index] = `${bullet.trimEnd()} ${BLOCK_ID.exec(marked)?.[0].trim() ?? ""}`;
-  // The source line is not part of the explanation: it stays.
-  lines.splice(range.first, range.count, ...old.filter((line) => readSourceLine(line) !== null));
+  // Picture lines and the source line are not part of the explanation: they stay.
+  const kept = old.filter((line) => readPictureLine(line.replace(BLOCK_ID, "")) !== null || readSourceLine(line) !== null);
+  lines.splice(range.first, range.count, ...kept.map((line) => (readSourceLine(line) === null ? line.replace(BLOCK_ID, "").trimEnd() : line)));
   return lines.join("\n");
 }

@@ -1,5 +1,7 @@
 import { ExtractionError } from "../src/core/extraction-service.ts";
-import type { ApplyDesk, ExtractionDesk, NotesDesk } from "../src/core/app-server.ts";
+import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk } from "../src/core/app-server.ts";
+import { PictureCatalog } from "../src/core/picture-catalog.ts";
+import { PictureError } from "../src/ports/picture-source.ts";
 import { NoteError } from "../src/ports/note-source.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -27,7 +29,7 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
   const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay });
@@ -35,8 +37,8 @@ function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: Vault
   const editor = parts?.editor ?? idleEditor();
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
-  const batch = new BatchService({ store, queue, editor, questions, priming });
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }) }) };
+  const batch = new BatchService({ store, queue, editor, questions, priming, ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) });
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -152,6 +154,7 @@ test("GET /api/batch serves a leaf with its question, priming and explanation fo
           question,
           priming: { text: "Think about the event loop.", source: "app" },
           explanation: { text: "One call stack runs at a time.", source: "yours" },
+          pictures: [],
         },
       ]);
     } finally {
@@ -709,10 +712,10 @@ test("GET /api/quiz asks for any shape; /api/question still asks for choice only
   ]);
 });
 
-test("GET /api/trees/:id keeps its original row shape: no explanation, source or priming tag, so an old page sees what it always saw", async () => {
+test("GET /api/trees/:id keeps its original row shape: no explanation, source, pictures or priming tag, so an old page sees what it always saw", async () => {
   const store = new MemoryVaultStore([
     { id: "ld-a", parentId: null, body: "JavaScript", primingTag: "off" },
-    { id: "ld-b", parentId: "ld-a", body: "const is fixed", yieldTag: "high", explanation: "A binding stays.", source: "JavaScript notes" },
+    { id: "ld-b", parentId: "ld-a", body: "const is fixed", yieldTag: "high", explanation: "A binding stays.", source: "JavaScript notes", pictures: [{ name: "binding.png", alt: "" }] },
   ]);
   await withTreeDir(async (root) => {
     const { server } = buildStack(root, { store });
@@ -749,7 +752,7 @@ test("GET /api/primer returns the priming and the explanation of a leaf; priming
       await server.ready;
       const res = await fetch(new URL("/api/primer?treeId=t1&leafId=ld-new", server.url));
       assert.equal(res.status, 200);
-      assert.deepEqual(await res.json(), { priming: { text: "Context.", source: "app" }, explanation: { text: "Context.", source: "app" } });
+      assert.deepEqual(await res.json(), { priming: { text: "Context.", source: "app" }, explanation: { text: "Context.", source: "app" }, pictures: [] });
     } finally {
       server.close();
     }
@@ -768,7 +771,7 @@ test("GET /api/primer answers null for both when there is nothing, 400 without i
     const { server } = buildStack(root, { priming });
     try {
       await server.ready;
-      assert.deepEqual(await (await fetch(new URL("/api/primer?treeId=t1&leafId=ld-new", server.url))).json(), { priming: null, explanation: null });
+      assert.deepEqual(await (await fetch(new URL("/api/primer?treeId=t1&leafId=ld-new", server.url))).json(), { priming: null, explanation: null, pictures: [] });
       assert.equal((await fetch(new URL("/api/primer?treeId=t1", server.url))).status, 400);
       assert.equal((await fetch(new URL("/api/primer?leafId=ld-new", server.url))).status, 400);
       assert.equal((await fetch(new URL("/api/primer?treeId=nope&leafId=ld-new", server.url))).status, 404);
@@ -1090,6 +1093,107 @@ test("POST /api/extract/reject answers 501 when notes are not set up", async () 
     try {
       await server.ready;
       assert.equal((await postJson(server.url, "/api/extract/reject", { noteId: "a.md", proposalIds: ["p"] })).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+/** A picture desk that serves the names in the map, and fails the others as the map says. */
+function picturesOf(files: Record<string, { mime: string; bytes: string } | PictureError>): PictureDesk {
+  return {
+    get: async (name) => {
+      const hit = files[name];
+      if (hit === undefined) throw new PictureError("not-found", `no picture "${name}"`);
+      if (hit instanceof PictureError) throw hit;
+      return { bytes: new TextEncoder().encode(hit.bytes), mime: hit.mime, path: name };
+    },
+  };
+}
+
+test("GET /api/picture/<name> serves the picture with its type; a name with a folder travels encoded", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { pictures: picturesOf({ "98 Attachments/scope.png": { mime: "image/png", bytes: "PNGDATA" } }) });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/picture/98%20Attachments%2Fscope.png", server.url));
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "image/png");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(res.headers.get("cache-control"), "private, no-cache");
+      assert.equal(await res.text(), "PNGDATA");
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("an svg picture is served with a policy that blocks scripts", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { pictures: picturesOf({ "a.svg": { mime: "image/svg+xml", bytes: "<svg/>" } }) });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/picture/a.svg", server.url));
+      assert.equal(res.headers.get("content-type"), "image/svg+xml");
+      assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+      assert.match(res.headers.get("content-security-policy") ?? "", /sandbox/);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("a picture that cannot be served answers with a status and a kind: 404, 503, 413, 422", async () => {
+  const pictures = picturesOf({ "cloud.png": new PictureError("not-ready", "not downloaded"), "huge.png": new PictureError("too-large", "too big"), "bad.png": new PictureError("bad-file", "not a picture") });
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { pictures });
+    try {
+      await server.ready;
+      const seen: Array<[number, unknown]> = [];
+      for (const name of ["missing.png", "cloud.png", "huge.png", "bad.png"]) {
+        const res = await fetch(new URL(`/api/picture/${name}`, server.url));
+        seen.push([res.status, ((await res.json()) as { kind: string }).kind]);
+      }
+      assert.deepEqual(seen, [[404, "not-found"], [503, "not-ready"], [413, "too-large"], [422, "bad-file"]]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("the picture path answers 501 without a vault folder, and 404 for an empty or broken name", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/picture/a.png", server.url))).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { pictures: picturesOf({}) });
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/picture/", server.url))).status, 404);
+      assert.equal((await fetch(new URL("/api/picture/%E0%A4%A", server.url))).status, 404);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("the primer and the batch list the pictures of a leaf next to its explanation", async () => {
+  const store = new MemoryVaultStore([{ id: "ld-new", parentId: null, body: "Closures", pictures: [{ name: "98 Attachments/scope.png", alt: "Scope chain" }] }]);
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { store, catalog: new PictureCatalog({ store }) });
+    try {
+      await server.ready;
+      const links = [{ name: "98 Attachments/scope.png", url: "/api/picture/98%20Attachments%2Fscope.png", alt: "Scope chain" }];
+      const primer = (await (await fetch(new URL("/api/primer?treeId=t1&leafId=ld-new", server.url))).json()) as { pictures: unknown };
+      assert.deepEqual(primer.pictures, links);
+      const batch = (await (await fetch(new URL("/api/batch", server.url))).json()) as { leaves: Array<{ pictures: unknown }> };
+      assert.deepEqual(batch.leaves[0]?.pictures, links);
     } finally {
       server.close();
     }

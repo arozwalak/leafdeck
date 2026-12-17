@@ -1,6 +1,7 @@
 import type { TreeEditor } from "../ports/tree-editor.ts";
 import type { TreeInfo, VaultStore } from "../ports/vault-store.ts";
 import type { PrimingDesk, QuestionDesk } from "./app-server.ts";
+import type { PictureCatalog, PictureLink } from "./picture-catalog.ts";
 import type { Priming } from "./priming-service.ts";
 import type { ServedQuestion } from "./question-service.ts";
 import type { QueuePlan, ReviewQueueInput, Stage } from "./review-queue.ts";
@@ -17,6 +18,8 @@ export interface BatchLeaf {
   question: ServedQuestion | null;
   priming: Priming | null;
   explanation: Priming | null;
+  /** The pictures under the leaf, shown after the answer. Empty for most leaves. */
+  pictures: readonly PictureLink[];
 }
 
 /** Everything a device holds to study without the server. */
@@ -34,6 +37,8 @@ export interface BatchServiceOptions {
   editor: Pick<TreeEditor, "stampIds">;
   questions: Pick<QuestionDesk, "questionFor">;
   priming: Pick<PrimingDesk, "primingFor" | "explanationFor">;
+  /** Lists the pictures of a leaf. Absent: no leaf has pictures. */
+  catalog?: Pick<PictureCatalog, "picturesFor">;
   /** How many days ahead a due leaf still enters the batch. Defaults to 14. */
   horizonDays?: number;
   /** How many leaves get their question and priming at the same time. Defaults to 4. */
@@ -72,7 +77,8 @@ export class BatchService {
         // Priming first: a text that it just wrote is then also the leaf's explanation.
         const primed = await priming.primingFor({ treeId, leafId: due.leafId });
         const explanation = await priming.explanationFor({ treeId, leafId: due.leafId });
-        return { treeId, leafId: due.leafId, body: due.body, breadcrumb: due.breadcrumb, stage: due.stage, reason: due.reason, question, priming: primed, explanation } satisfies BatchLeaf;
+        const pictures = (await this.options.catalog?.picturesFor({ treeId, leafId: due.leafId })) ?? [];
+        return { treeId, leafId: due.leafId, body: due.body, breadcrumb: due.breadcrumb, stage: due.stage, reason: due.reason, question, priming: primed, explanation, pictures } satisfies BatchLeaf;
       });
       for (const leaf of prepared) {
         if (leaf.reason === "new") plannedNew++;

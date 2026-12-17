@@ -116,6 +116,22 @@ test("on real files: a leaf lands under a new branch with its source, and a repl
   assert.ok((await readFile(join(root, "Leafdeck", "py.md"), "utf8")).includes("From [[Decorators]]"));
 });
 
+test("on real files: a replace keeps the pictures that the leaf already had", async () => {
+  const root = await mkdtemp(join(tmpdir(), "leafdeck-apply-"));
+  await mkdir(join(root, "Leafdeck"));
+  await writeFile(join(root, "Notes.md"), "A decorator wraps a function.", "utf8");
+  await writeFile(join(root, "Leafdeck", "py.md"), "- Python ^ld-py0001\n  - A decorator is a function ^ld-py0002\n    Old text.\n    ![[wrap.png|Wrapping]]\n", "utf8");
+  const store = new FileVaultStore({ root: join(root, "Leafdeck") });
+  const service = new ApplyService({ notes: new FileNoteSource({ root, skipFolders: [join(root, "Leafdeck")] }), editor: store, explanations: store });
+  const results = await service.apply("Notes.md", [
+    { treeId: "py", parentId: null, branches: [], body: "A decorator wraps a function", explanation: "New text.", replaceLeafId: "ld-py0002", proposalId: null },
+  ]);
+  assert.deepEqual(results.map((result) => result.ok), [true]);
+  const replaced = (await store.readTree("py")).leaves.find((row) => row.id === "ld-py0002");
+  assert.equal(replaced?.explanation, "New text.");
+  assert.deepEqual(replaced?.pictures, [{ name: "wrap.png", alt: "Wrapping" }]);
+});
+
 test("applied items with a proposal id are recorded as settled; a failed item is not", async () => {
   const settled = new MemorySettledStore();
   const { service } = recorders(["bad"], settled);

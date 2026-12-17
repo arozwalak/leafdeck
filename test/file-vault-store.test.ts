@@ -220,3 +220,29 @@ test("a From line is the leaf's source, not part of its explanation", async () =
   });
 });
 
+const WITH_PICTURES = `- JavaScript ^ld-000001
+  - Closures ^ld-000002
+    A closure keeps its scope.
+    ![[scope.png|Scope chain]]
+    ![[98 Attachments/heap.jpg|300]]
+    From [[JavaScript notes]]
+  - Hoisting ^ld-000003
+    ![[hoist.svg]]
+  - Scope ^ld-000004
+    Scope is where a name is visible.
+    ![[Scope notes]]
+`;
+
+test("picture lines are the leaf's pictures, not part of its explanation", async () => {
+  await withVault({ "javascript.md": WITH_PICTURES }, async (store) => {
+    const [, closures, hoisting, scope] = (await store.readTree("javascript")).leaves;
+    assert.deepEqual(closures?.pictures, [{ name: "scope.png", alt: "Scope chain" }, { name: "98 Attachments/heap.jpg", alt: "" }]);
+    assert.equal(closures?.explanation, "A closure keeps its scope.");
+    assert.equal(closures?.source, "JavaScript notes");
+    assert.deepEqual(hoisting?.pictures, [{ name: "hoist.svg", alt: "" }]);
+    assert.equal(hoisting?.explanation, undefined);
+    assert.equal(scope?.pictures, undefined);
+    assert.equal(scope?.explanation, "Scope is where a name is visible.\n![[Scope notes]]");
+  });
+});
+

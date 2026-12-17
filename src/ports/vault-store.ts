@@ -10,6 +10,12 @@ export interface QuestionTag {
   names: string[];
 }
 
+/** A picture that a leaf points to: the file name as written, and the alt text ("" when none). */
+export interface PictureRef {
+  name: string;
+  alt: string;
+}
+
 /** One line of the outline, in file order. */
 export interface LeafRow {
   /** The block id or null when the app has not added one yet. */
@@ -30,6 +36,8 @@ export interface LeafRow {
   explanation?: string;
   /** The title of the note this leaf was extracted from, from its "From [[title]]" detail line. Study cards do not show it. */
   source?: string;
+  /** The pictures under the bullet, from its "![[name.png]]" detail lines, in file order. Not part of the explanation. */
+  pictures?: PictureRef[];
 }
 
 /** The full content of one tree at one moment in time. */

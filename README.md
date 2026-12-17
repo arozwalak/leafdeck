@@ -70,6 +70,14 @@ Indented plain lines under a bullet are its explanation. Leafdeck shows them aft
 
 The app keeps a batch on the device: every leaf due in the next 14 days, plus the new leaves of the day, each with its question and priming text. With no connection, or after the login ran out, you study from that batch. Grades wait on the device and go to the server when the app opens, comes back to the front, or the network returns. The tree list shows how many grades wait. The server refuses a grade it already has, so a repeat is safe. Flagging, editing and "Learn 5 more" need the server.
 
+## Pictures
+
+Put a picture under a leaf in Obsidian with a line like `![[closure-scope.png]]` (also `![[name.png|alt text]]`). Leafdeck finds the file by Obsidian's rule: the name can be anywhere in the vault, and a clash goes to the shortest path. It shows the pictures under the explanation after you reveal the answer, and on the "Before you answer" screen. Tap a picture to see it full screen. Needs `LEAFDECK_VAULT`.
+
+The server shrinks each picture to 1200 px on the long side with `sips`, which ships with macOS, and keeps the copy next to the database. SVG and GIF go out as they are. A picture that cannot show gives a grey line on the card with the reason: not found, not downloaded from iCloud yet, too large (over 20 MB), or not saved offline. The study session never stops for it. The app never changes or removes a picture line when it writes an explanation.
+
+For offline study the phone keeps the pictures of the batch, up to a limit that you pick on the tree list ("Offline pictures", 100 MB by default). Pictures past the limit show the grey line when you are offline.
+
 ## Add leaves from a note
 
 With `LEAFDECK_VAULT` set, the tree list has an "Add from a note" button. Pick a markdown note of your vault (the trees folder and dot folders are not offered). The model reads the whole note, so its full text goes to the AI provider you chose, as leaf text does. It proposes leaves for your existing trees, with a parent, new branch names, an explanation, and a flag when a leaf looks like one you already have or contradicts one. The flags are advice: you tick, edit or move each proposal, then press "Add chosen". Nothing is written before that.
