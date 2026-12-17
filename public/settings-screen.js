@@ -17,7 +17,6 @@ import {
   rows,
   undoRow,
 } from "./settings-model.js";
-import { readViewMode, saveViewMode } from "./tree-view.js";
 
 /**
  * Asks the server for the settings. Returns the report, or null when the server cannot be reached
@@ -134,23 +133,9 @@ export function showSettings(host, { onBack, storage, deviceRows }) {
 
     const device = el("section", "settings-section");
     device.append(el("h2", "", "This device"));
-    device.append(...deviceRows(), viewRow());
+    device.append(...deviceRows());
     body.replaceChildren(study, device);
     paint();
-  };
-
-  /** The grid or list choice of the tree list. It works with no connection. */
-  const viewRow = () => {
-    const row = el("div", "setting");
-    const label = el("label", "setting-label", "Tree list ");
-    const select = /** @type {HTMLSelectElement} */ (el("select"));
-    select.setAttribute("aria-label", "Tree list view");
-    const mode = readViewMode(storage);
-    select.append(new Option("Tiles", "grid", false, mode === "grid"), new Option("List", "list", false, mode === "list"));
-    select.onchange = () => saveViewMode(storage, select.value === "list" ? "list" : "grid");
-    label.append(select);
-    row.append(label);
-    return row;
   };
 
   const save = async () => {
