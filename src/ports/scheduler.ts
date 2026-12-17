@@ -9,6 +9,8 @@ import type { ReviewEvent } from "./review-log.ts";
 export interface LeafHistory {
   leafId: string;
   history: readonly ReviewEvent[];
+  /** The target retention of the leaf as a fraction: 0.9 means 90 percent. It changes the intervals only. */
+  retention: number;
 }
 
 /** The scheduler verdict for one leaf. */

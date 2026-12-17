@@ -25,6 +25,7 @@ import { PictureService } from "./core/picture-service.ts";
 import { QuestionService } from "./core/question-service.ts";
 import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
+import { readRetentionConfig } from "./core/retention-rules.ts";
 import { ReviewQueue } from "./core/review-queue.ts";
 import { startAppServer } from "./core/app-server.ts";
 import { BatchService } from "./core/batch-service.ts";
@@ -54,7 +55,9 @@ const log = new SqliteReviewLog({ path: dbPath });
 // Ten fresh leaves a day by default. LEAFDECK_NEW_PER_DAY overrides it, for example for testing.
 const requested = Number(process.env["LEAFDECK_NEW_PER_DAY"] ?? 10);
 const newPerDay = Number.isInteger(requested) && requested >= 0 ? requested : 10;
-const queue = new ReviewQueue(store, log, new FsrsScheduler(), { newPerDay });
+// How soon a leaf comes back depends on its yield and difficulty tags. The four numbers are settings.
+const retention = stopOnConfigError(() => readRetentionConfig(process.env));
+const queue = new ReviewQueue(store, log, new FsrsScheduler({ maxIntervalDays: retention.maxIntervalDays }), { newPerDay, retention });
 const backup = new FileBackupStatus({ path: process.env["LEAFDECK_BACKUP_STATUS"] ?? join(dirname(dbPath), "last-snapshot") });
 // LEAFDECK_PROVIDER picks the AI backend. A signed-in local Ollama serves cloud models without a key here.
 const providerConfig = stopOnConfigError(() => readProviderConfig(process.env));

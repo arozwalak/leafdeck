@@ -42,6 +42,8 @@ If a setting is missing or wrong, the app stops with a message that says what to
 | `LEAFDECK_HOST` | Address to bind. Use `0.0.0.0` only behind a tunnel or proxy that adds login. | `127.0.0.1` |
 | `LEAFDECK_DB` | SQLite file with your review history. | `~/.local/share/leafdeck/review-log.db` |
 | `LEAFDECK_NEW_PER_DAY` | New leaves that enter the queue each day. | `10` |
+| `LEAFDECK_RETENTION_LOW`, `LEAFDECK_RETENTION_MEDIUM`, `LEAFDECK_RETENTION_HIGH` | How much you want to remember, in percent, for a leaf of difficulty 3 and that yield (see [Tags](#tags)). From 70 to 99. | `85`, `90`, `93` |
+| `LEAFDECK_MAX_INTERVAL_DAYS` | The longest wait before a leaf comes back, in days. From 30 to 36500. | `365` |
 | `LEAFDECK_PROVIDER` | AI backend for questions and priming: `ollama` or `claude`. | `ollama` |
 | `LEAFDECK_OLLAMA_URL`, `LEAFDECK_MODEL` | Ollama server and model. `LEAFDECK_MODEL` also sets the Claude model. | `http://localhost:11434`, `glm-5.3-flash:cloud` (Claude: `claude-haiku-5-5`) |
 | `ANTHROPIC_API_KEY` | API key, needed when `LEAFDECK_PROVIDER=claude`. Keep it in `.env` or the shell, never in the repo. | none |
@@ -60,9 +62,11 @@ Put tags at the end of a bullet. A tag on a branch applies to everything below i
 | Tag | Meaning |
 | --- | --- |
 | `/y_low`, `/y_medium`, `/y_high` | Yield: how much the fact matters. Higher yield is asked first and kept at a higher retention. |
-| `/d_1` to `/d_5` | Difficulty. |
+| `/d_1` to `/d_5` | Difficulty. Each step from 3 adds or removes one point of retention. |
 | `/q_why`, `/q_case`, `/q_recall`, `/q_multiple-choice`, `/q_true-or-false` | Allowed question types. `/q_+name` adds to the allowed list instead of replacing it. Custom types: see deploy/README.md. |
 | `/p_off`, `/p_on` | Turn the "before you answer" priming screen off or on. |
+
+**How soon a leaf comes back.** The yield sets the target retention (the chance that you still remember it when it comes back): low 85%, medium 90%, high 93%. Difficulty adds one point per step from 3, so `/y_high /d_5` is 95% and `/y_low /d_1` is 83%. The result stays between 83% and 95%. A higher target means shorter waits: after two Good grades in a row, a leaf at 95% comes back after 6 days, at 90% after 14, at 83% after 48. A leaf with no tags is medium and difficulty 3, which is 90%. The numbers are the `LEAFDECK_RETENTION_*` settings. No wait is longer than `LEAFDECK_MAX_INTERVAL_DAYS` (365 days). Leafdeck works out every due date from your whole grade history with the current tags, so a changed tag or setting moves due dates at once, also for leaves you already reviewed.
 
 Indented plain lines under a bullet are its explanation. Leafdeck shows them after the answer, and on the priming screen.
 

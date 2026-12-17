@@ -1,5 +1,6 @@
 import type { ReviewLog } from "../ports/review-log.ts";
 import { effectiveHistory } from "./leaf-history.ts";
+import { DEFAULT_RETENTION_SETTINGS, retentionFor, type Difficulty, type RetentionSettings, type YieldName } from "./retention-rules.ts";
 import type { Scheduler } from "../ports/scheduler.ts";
 import type { LeafRow, VaultStore } from "../ports/vault-store.ts";
 
@@ -61,12 +62,14 @@ export class ReviewQueue {
   private readonly log: ReviewLog;
   private readonly scheduler: Scheduler;
   private readonly newPerDay: number;
+  private readonly retention: RetentionSettings;
 
-  constructor(store: VaultStore, log: ReviewLog, scheduler: Scheduler, options: { newPerDay?: number } = {}) {
+  constructor(store: VaultStore, log: ReviewLog, scheduler: Scheduler, options: { newPerDay?: number; retention?: RetentionSettings } = {}) {
     this.store = store;
     this.log = log;
     this.scheduler = scheduler;
     this.newPerDay = options.newPerDay ?? DEFAULT_NEW_PER_DAY;
+    this.retention = options.retention ?? DEFAULT_RETENTION_SETTINGS;
   }
 
   /**
@@ -107,7 +110,8 @@ export class ReviewQueue {
         fresh.push({ leaf, fileIndex: index, leafId });
         continue;
       }
-      const verdict = await this.scheduler.nextDue({ leafId, history });
+      const retention = retentionFor({ yield: this.yieldNameOf(leaf, byId), difficulty: this.effectiveDifficulty(leaf, byId) }, this.retention);
+      const verdict = await this.scheduler.nextDue({ leafId, history, retention });
       if (verdict.dueAt > dueBy) continue;
       candidates.push(this.candidate(leafId, leaf, index, byId, "due", verdict.stability));
     }
@@ -157,6 +161,22 @@ export class ReviewQueue {
       cursor = cursor.parentId === null ? null : (byId.get(cursor.parentId) ?? null);
     }
     return "medium";
+  }
+
+  /** The yield as a name that the retention rule knows. */
+  private yieldNameOf(leaf: LeafRow, byId: Map<string, LeafRow>): YieldName {
+    const name = this.effectiveYield(leaf, byId);
+    return name === "low" || name === "high" ? name : "medium";
+  }
+
+  /** The closest difficulty wins: own tag, then the nearest tagged ancestor, then 3. */
+  private effectiveDifficulty(leaf: LeafRow, byId: Map<string, LeafRow>): Difficulty {
+    let cursor: LeafRow | null = leaf;
+    while (cursor !== null) {
+      if (cursor.difficulty !== undefined) return cursor.difficulty;
+      cursor = cursor.parentId === null ? null : (byId.get(cursor.parentId) ?? null);
+    }
+    return 3;
   }
 
   /** The topmost identified ancestor; a top leaf belongs to its own branch. */

@@ -247,3 +247,78 @@ test("plan counts the fresh leaves that plannedNew holds back as waiting", async
   assert.equal(plan.leaves.length, 1);
   assert.equal(plan.waitingNew, 2);
 });
+
+/** A scheduler that records the retention it was asked for, per leaf id. */
+class RecordingScheduler implements Scheduler {
+  readonly asked = new Map<string, number>();
+
+  async nextDue(input: LeafHistory): Promise<ScheduleResult> {
+    this.asked.set(input.leafId, input.retention);
+    return { leafId: input.leafId, dueAt: "2020-01-01T00:00:00Z", stability: 5 };
+  }
+}
+
+/** Every leaf of the store gets one Good grade, so the queue asks the scheduler about it. */
+async function askedRetentions(store: VaultStore, settings?: { low: number; medium: number; high: number; maxIntervalDays: number }): Promise<Map<string, number>> {
+  const log = new MemoryReviewLog();
+  const tree = await store.readTree("t1");
+  await log.append(tree.leaves.filter((leaf) => leaf.id !== null).map((leaf) => ({ treeId: "t1", leafId: leaf.id as string, grade: "good" as const, reviewedAt: "2026-12-01T10:00:00Z" })));
+  const scheduler = new RecordingScheduler();
+  await new ReviewQueue(store, log, scheduler, settings === undefined ? {} : { retention: settings }).due({ treeId: "t1", now: NOW });
+  return scheduler.asked;
+}
+
+test("the queue asks for the retention of the ticket 08 table: yield and difficulty set it", async () => {
+  const asked = await askedRetentions(
+    rows([
+      row("plain", null, "No tags"),
+      row("high", null, "High", { yieldTag: "high" }),
+      row("low", null, "Low", { yieldTag: "low" }),
+      row("hard", null, "Hard", { difficulty: 5 }),
+      row("easy", null, "Easy", { difficulty: 1 }),
+      row("high-hard", null, "High and hard", { yieldTag: "high", difficulty: 5 }),
+      row("low-easy", null, "Low and easy", { yieldTag: "low", difficulty: 1 }),
+    ]),
+  );
+  assert.deepEqual(Object.fromEntries(asked), { plain: 0.9, high: 0.93, low: 0.85, hard: 0.92, easy: 0.88, "high-hard": 0.95, "low-easy": 0.83 });
+});
+
+test("yield and difficulty come from the nearest tagged branch, and a leaf's own tag wins", async () => {
+  const asked = await askedRetentions(
+    rows([
+      row("branch", null, "Branch", { yieldTag: "high", difficulty: 5 }),
+      row("inherits", "branch", "Inherits both"),
+      row("own-difficulty", "branch", "Own difficulty", { difficulty: 1 }),
+      row("own-yield", "branch", "Own yield", { yieldTag: "low" }),
+      row("deep-parent", "branch", "Deeper branch", { difficulty: 2 }),
+      row("deep-leaf", "deep-parent", "Under the deeper branch"),
+    ]),
+  );
+  assert.equal(asked.get("inherits"), 0.95);
+  assert.equal(asked.get("own-difficulty"), 0.91);
+  assert.equal(asked.get("own-yield"), 0.87);
+  assert.equal(asked.get("deep-leaf"), 0.92);
+});
+
+test("the base retentions are a queue setting, and the result is still clamped", async () => {
+  const asked = await askedRetentions(rows([row("high", null, "High", { yieldTag: "high" }), row("medium", null, "Medium")]), { low: 0.8, medium: 0.88, high: 0.97, maxIntervalDays: 365 });
+  assert.equal(asked.get("high"), 0.95);
+  assert.equal(asked.get("medium"), 0.88);
+});
+
+test("with the real scheduler a high-yield leaf comes back before an untagged one with the same grades", async () => {
+  const store = rows([row("plain", null, "No tags"), row("high", null, "High", { yieldTag: "high" })]);
+  const log = new MemoryReviewLog();
+  // Both leaves: a Good on day 1, a Good when the 3-day interval ran out. The second interval is 14 days at 90% and 8 days at 93%.
+  for (const leafId of ["plain", "high"]) {
+    await log.append([
+      { treeId: "t1", leafId, grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+      { treeId: "t1", leafId, grade: "good", reviewedAt: "2026-12-04T10:00:00Z" },
+    ]);
+  }
+  const queue = new ReviewQueue(store, log, new FsrsScheduler());
+  const ids = async (now: string) => (await queue.due({ treeId: "t1", now })).map((entry) => entry.leafId);
+  assert.deepEqual(await ids("2026-12-10T10:00:00Z"), []);
+  assert.deepEqual(await ids("2026-12-13T10:00:00Z"), ["high"]);
+  assert.deepEqual((await ids("2026-12-19T10:00:00Z")).sort(), ["high", "plain"]);
+});
