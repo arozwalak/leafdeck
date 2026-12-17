@@ -1,8 +1,8 @@
 // The cache holds the shell so the app starts without a network.
 // The network answers first, so edits reach the phone; the cache answers offline.
 // API calls always go to the network; paths of a login proxy in front of the app pass through.
-const CACHE = "leafdeck-15";
-const SHELL = ["./", "style.css", "app.js", "review-session.js", "dom.js", "editor.js", "extra-allowance.js", "quiz-shape.js", "priming-view.js", "tree-view.js", "outbox.js", "offline-session.js", "offline-store.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const CACHE = "leafdeck-16";
+const SHELL = ["./", "style.css", "app.js", "review-session.js", "dom.js", "editor.js", "extra-allowance.js", "quiz-shape.js", "priming-view.js", "tree-view.js", "app-update.js", "outbox.js", "offline-session.js", "offline-store.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -22,6 +22,8 @@ self.addEventListener("fetch", (event) => {
   const path = new URL(event.request.url).pathname;
   if (path.startsWith("/api/") || path.startsWith("/cdn-cgi/")) return;
   if (event.request.method !== "GET") return;
+  // The update check asks with no-store. It must see the network, never the stored copy.
+  if (event.request.cache === "no-store") return;
   event.respondWith(
     fetch(event.request)
       .then((fresh) => {

@@ -11,6 +11,7 @@ import { answerExplanation, canFlag, cardStep, createPrimerLoad } from "./primin
 import { answerLines, isReveal } from "./quiz-shape.js";
 import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
+import { decideUpdate, healApp, readServerBuild } from "./app-update.js";
 import { Outbox } from "./outbox.js";
 import { otherMode, readViewMode, saveViewMode } from "./tree-view.js";
 import { ReviewSession } from "./review-session.js";
@@ -32,7 +33,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "15";
+const BUILD = "16";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -60,6 +61,9 @@ const outboxReady = Outbox.open({
 let lastSync = null;
 /** The line on the tree list that shows the sync state, or null when that screen is not open. */
 let syncSlot = null;
+// One node for the update line. It lives across redraws of the tree list.
+const updateSlot = el("p", "notice");
+updateSlot.hidden = true;
 /** The sync and the batch request in progress, so a second trigger joins them. */
 let syncRun = null;
 let batchRun = null;
@@ -147,6 +151,7 @@ function paintTrees(trees, offline, warning, mode) {
   treesNav.className = mode;
   treesNav.replaceChildren(
     ...(warning === null ? [] : [warning]),
+    updateSlot,
     ...(syncSlot === null ? [] : [syncSlot]),
     ...trees.map((tree) => {
       const open = el("button", "open");
@@ -686,4 +691,46 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => void syncNow());
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+void checkForUpdate();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void checkForUpdate();
+});
+
+/** The real browser ports for a heal: drop the workers, drop the caches, reload. */
+const healPorts = {
+  async unregisterWorkers() {
+    for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
+  },
+  async clearCaches() {
+    for (const name of await caches.keys()) await caches.delete(name);
+  },
+  reload: () => location.reload(),
+};
+
+/** Asks the server for its build. Skips every cache, so a stale copy cannot answer. */
+async function fetchServerBuild() {
+  try {
+    const answer = await fetch("sw.js", { cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(8000) });
+    return answer.ok ? readServerBuild(await answer.text()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Compares the build on the server with this one, and shows a line on the tree list when they differ or the check fails. */
+async function checkForUpdate() {
+  if ("serviceWorker" in navigator) void navigator.serviceWorker.getRegistration().then((registration) => registration?.update().catch(() => {}));
+  const serverBuild = await fetchServerBuild();
+  const verdict = decideUpdate(BUILD, serverBuild);
+  updateSlot.replaceChildren();
+  updateSlot.hidden = verdict === "current" || (verdict === "unknown" && !navigator.onLine);
+  if (verdict === "update") {
+    const button = el("button", "", `New version (build ${serverBuild}). Tap to update.`);
+    button.type = "button";
+    button.onclick = () => void healApp(healPorts);
+    updateSlot.append(button);
+  } else if (verdict === "unknown") {
+    updateSlot.append(`Running build ${BUILD}. Cannot check for updates. Login may have expired.`);
+  }
 }

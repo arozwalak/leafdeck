@@ -42,6 +42,7 @@ body.reviewing{padding:0}
 body.reviewing #outline{margin-top:0}
 .startover{margin-top:20px;border:0;background:none;color:#6d6a61;font:inherit;font-variant:small-caps;text-decoration:underline;cursor:pointer;padding:12px 0}
 .notice{margin:8px 0 0;color:#6d6a61}
+.notice button{border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;padding:8px 0;text-align:left}
 .notice .undo{border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;padding:8px 4px}
 .warn{margin:0 0 12px;padding:8px 10px;border:1px solid #8a3b2e;color:#8a3b2e}
 .editor .row{display:flex;align-items:center;gap:4px;border-bottom:1px solid #d6d3c8}
