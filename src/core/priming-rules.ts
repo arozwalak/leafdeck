@@ -1,4 +1,3 @@
-import { readSetting } from "./config-error.ts";
 import type { ReviewEvent } from "../ports/review-log.ts";
 import { walkUp } from "./question-tags.ts";
 import type { LeafRow } from "../ports/vault-store.ts";
@@ -46,13 +45,4 @@ function tagAllows(leaf: LeafRow, rows: readonly LeafRow[]): boolean {
   return nearest?.primingTag !== "off";
 }
 
-const DEFAULT_DAYS = 7;
-
-/** Reads the switches from the environment: LEAFDECK_PRIMING=off and LEAFDECK_PRIMING_DAYS (whole days, at least 1). */
-export function readPrimingConfig(env: Readonly<Record<string, string | undefined>>): PrimingConfig {
-  const days = Number(env["LEAFDECK_PRIMING_DAYS"]);
-  return {
-    enabled: readSetting(env, "LEAFDECK_PRIMING")?.toLowerCase() !== "off",
-    days: Number.isInteger(days) && days >= 1 ? days : DEFAULT_DAYS,
-  };
-}
+export const DEFAULT_DAYS = 7;

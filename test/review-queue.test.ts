@@ -8,6 +8,8 @@ import { FsrsScheduler } from "../src/adapters/fsrs/fsrs-scheduler.ts";
 import type { LeafRow } from "../src/ports/vault-store.ts";
 import type { LeafHistory, ScheduleResult, Scheduler } from "../src/ports/scheduler.ts";
 import type { VaultStore } from "../src/ports/vault-store.ts";
+import { MemorySettingsStore } from "../src/adapters/memory/memory-settings-store.ts";
+import { fixedSettings, StoredSettingsSource } from "../src/core/settings-source.ts";
 
 const NOW = "2026-12-08T10:00:00Z";
 
@@ -121,7 +123,7 @@ test("the daily limit of fresh leaves is a setting", async () => {
   await log.append(
     Array.from({ length: 7 }, (_, i) => ({ treeId: "t1", leafId: `old-${i}`, grade: "good" as const, reviewedAt: "2026-12-08T09:00:00Z" })),
   );
-  const due = await new ReviewQueue(store, log, new FsrsScheduler(), { newPerDay: 100 }).due({ treeId: "t1", now: NOW });
+  const due = await new ReviewQueue(store, log, new FsrsScheduler(), fixedSettings({ newPerDay: 100 })).due({ treeId: "t1", now: NOW });
   assert.equal(due.length, 15);
 });
 
@@ -226,7 +228,7 @@ test("dueBy does not move the day that the daily limit counts", async () => {
   const log = new MemoryReviewLog();
   await log.append([{ treeId: "t1", leafId: "ld-today", grade: "good", reviewedAt: "2026-12-08T09:00:00Z" }]);
   const store = rows([row("ld-today", null, "Seen today"), row("f1", null, "Fresh one"), row("f2", null, "Fresh two")]);
-  const queue = new ReviewQueue(store, log, new FakeScheduler({ "ld-today": { due: "2026-12-20T10:00:00Z", stability: 5 } }), { newPerDay: 1 });
+  const queue = new ReviewQueue(store, log, new FakeScheduler({ "ld-today": { due: "2026-12-20T10:00:00Z", stability: 5 } }), fixedSettings({ newPerDay: 1 }));
   const ahead = await queue.due({ treeId: "t1", now: NOW, dueBy: "2026-12-22T10:00:00Z" });
   // The one fresh leaf of today is used up; looking ahead adds no new leaf.
   assert.deepEqual(ahead.map((entry) => entry.leafId), ["ld-today"]);
@@ -234,7 +236,7 @@ test("dueBy does not move the day that the daily limit counts", async () => {
 
 test("plannedNew uses up the daily limit of fresh leaves, like leaves first graded today", async () => {
   const store = rows([row("f1", null, "Fresh one"), row("f2", null, "Fresh two"), row("f3", null, "Fresh three")]);
-  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), { newPerDay: 2 });
+  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), fixedSettings({ newPerDay: 2 }));
   assert.deepEqual((await queue.due({ treeId: "t1", now: NOW })).map((entry) => entry.leafId), ["f1", "f2"]);
   assert.deepEqual((await queue.due({ treeId: "t1", now: NOW, plannedNew: 1 })).map((entry) => entry.leafId), ["f1"]);
   assert.deepEqual(await queue.due({ treeId: "t1", now: NOW, plannedNew: 5 }), []);
@@ -242,7 +244,7 @@ test("plannedNew uses up the daily limit of fresh leaves, like leaves first grad
 
 test("plan counts the fresh leaves that plannedNew holds back as waiting", async () => {
   const store = rows([row("f1", null, "Fresh one"), row("f2", null, "Fresh two"), row("f3", null, "Fresh three")]);
-  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), { newPerDay: 2 });
+  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), fixedSettings({ newPerDay: 2 }));
   const plan = await queue.plan({ treeId: "t1", now: NOW, plannedNew: 1 });
   assert.equal(plan.leaves.length, 1);
   assert.equal(plan.waitingNew, 2);
@@ -251,9 +253,11 @@ test("plan counts the fresh leaves that plannedNew holds back as waiting", async
 /** A scheduler that records the retention it was asked for, per leaf id. */
 class RecordingScheduler implements Scheduler {
   readonly asked = new Map<string, number>();
+  readonly askedCap = new Map<string, number>();
 
   async nextDue(input: LeafHistory): Promise<ScheduleResult> {
     this.asked.set(input.leafId, input.retention);
+    this.askedCap.set(input.leafId, input.maxIntervalDays);
     return { leafId: input.leafId, dueAt: "2020-01-01T00:00:00Z", stability: 5 };
   }
 }
@@ -264,7 +268,7 @@ async function askedRetentions(store: VaultStore, settings?: { low: number; medi
   const tree = await store.readTree("t1");
   await log.append(tree.leaves.filter((leaf) => leaf.id !== null).map((leaf) => ({ treeId: "t1", leafId: leaf.id as string, grade: "good" as const, reviewedAt: "2026-12-01T10:00:00Z" })));
   const scheduler = new RecordingScheduler();
-  await new ReviewQueue(store, log, scheduler, settings === undefined ? {} : { retention: settings }).due({ treeId: "t1", now: NOW });
+  await new ReviewQueue(store, log, scheduler, fixedSettings(settings === undefined ? {} : { retention: settings })).due({ treeId: "t1", now: NOW });
   return scheduler.asked;
 }
 
@@ -321,4 +325,59 @@ test("with the real scheduler a high-yield leaf comes back before an untagged on
   assert.deepEqual(await ids("2026-12-10T10:00:00Z"), []);
   assert.deepEqual(await ids("2026-12-13T10:00:00Z"), ["high"]);
   assert.deepEqual((await ids("2026-12-19T10:00:00Z")).sort(), ["high", "plain"]);
+});
+
+test("the queue passes the maximum interval of the settings to the scheduler", async () => {
+  const store = rows([row("a", null, "Leaf")]);
+  const log = new MemoryReviewLog();
+  await log.append([{ treeId: "t1", leafId: "a", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" }]);
+  const scheduler = new RecordingScheduler();
+  await new ReviewQueue(store, log, scheduler).due({ treeId: "t1", now: NOW });
+  assert.equal(scheduler.askedCap.get("a"), 365);
+  await new ReviewQueue(store, log, scheduler, fixedSettings({ retention: { low: 0.85, medium: 0.9, high: 0.93, maxIntervalDays: 120 } })).due({ treeId: "t1", now: NOW });
+  assert.equal(scheduler.askedCap.get("a"), 120);
+});
+
+/** Two Good grades on 1 and 4 December: due about 14 days later at 90%, 48 days at 83%. */
+async function twoGoodsLeaf(): Promise<{ store: VaultStore; log: MemoryReviewLog }> {
+  const log = new MemoryReviewLog();
+  await log.append([
+    { treeId: "t1", leafId: "plain", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+    { treeId: "t1", leafId: "plain", grade: "good", reviewedAt: "2026-12-04T10:00:00Z" },
+  ]);
+  return { store: rows([row("plain", null, "No tags")]), log };
+}
+
+test("live: a saved retention changes what is due on the next call, with the same queue object", async () => {
+  const { store, log } = await twoGoodsLeaf();
+  const settings = new MemorySettingsStore();
+  const queue = new ReviewQueue(store, log, new FsrsScheduler(), new StoredSettingsSource(settings, {}));
+  const ids = async (now: string) => (await queue.due({ treeId: "t1", now })).map((entry) => entry.leafId);
+  assert.deepEqual(await ids("2026-12-13T10:00:00Z"), [], "at 90% the second wait is 14 days");
+  await settings.apply({ set: { retentionMedium: 95 }, remove: [] });
+  assert.deepEqual(await ids("2026-12-13T10:00:00Z"), ["plain"], "at 95% the second wait is 6 days");
+  await settings.apply({ set: {}, remove: ["retentionMedium"] });
+  assert.deepEqual(await ids("2026-12-13T10:00:00Z"), [], "reset brings the 90% back");
+});
+
+test("live: a saved maximum interval changes what is due on the next call", async () => {
+  const { store, log } = await twoGoodsLeaf();
+  const settings = new MemorySettingsStore();
+  await settings.apply({ set: { retentionMedium: 83 }, remove: [] });
+  const queue = new ReviewQueue(store, log, new FsrsScheduler(), new StoredSettingsSource(settings, {}));
+  const ids = async () => (await queue.due({ treeId: "t1", now: "2027-01-05T10:00:00Z" })).map((entry) => entry.leafId);
+  assert.deepEqual(await ids(), [], "at 83% the second wait is 48 days, to 21 January");
+  await settings.apply({ set: { maxIntervalDays: 30 }, remove: [] });
+  assert.deepEqual(await ids(), ["plain"], "a 30-day cap brings it back on 3 January");
+});
+
+test("live: a saved new-leaves-a-day number changes how many fresh leaves the next call returns", async () => {
+  const store = rows(Array.from({ length: 6 }, (_, i) => row(`fresh-${i}`, null, `Fresh ${i}`)));
+  const settings = new MemorySettingsStore();
+  const queue = new ReviewQueue(store, new MemoryReviewLog(), new FakeScheduler({}), new StoredSettingsSource(settings, {}));
+  assert.equal((await queue.due({ treeId: "t1", now: NOW })).length, 6);
+  await settings.apply({ set: { newPerDay: 2 }, remove: [] });
+  assert.equal((await queue.due({ treeId: "t1", now: NOW })).length, 2);
+  await settings.apply({ set: { newPerDay: 4 }, remove: [] });
+  assert.equal((await queue.due({ treeId: "t1", now: NOW })).length, 4);
 });

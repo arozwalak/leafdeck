@@ -13,6 +13,7 @@ import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
 import { decideUpdate, healApp, readServerBuild } from "./app-update.js";
 import { notesAvailable, showExtract } from "./extract-screen.js";
+import { showSettings } from "./settings-screen.js";
 import { capRow, pictureList } from "./picture-dom.js";
 import { PICTURE_CACHE, pictureUsage, syncPictures } from "./picture-store.js";
 import { readCapMb, readPictures } from "./picture-view.js";
@@ -37,7 +38,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "18";
+const BUILD = "19";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -172,7 +173,7 @@ async function showTreeList() {
   paintTrees(trees, offline, warning, readViewMode(localStorage));
   void paintSync();
   if (!offline) void offerExtract(view);
-  offerPictureCap(view);
+  paintSettingsButton();
 }
 
 /** Whether the server offers notes: asked once per page load. Null until it answered. */
@@ -188,19 +189,35 @@ async function offerExtract(shownView) {
   outline.append(button);
 }
 
-/** Adds the offline pictures row under the trees, when the stored batch has pictures. */
-function offerPictureCap(shownView) {
-  const batch = batches.load();
-  const hasPictures = Array.isArray(batch?.leaves) && batch.leaves.some((leaf) => readPictures(leaf.pictures).length > 0);
-  if (!hasPictures || view !== shownView || !(outline instanceof HTMLElement)) return;
-  outline.append(
-    capRow({
-      storage: localStorage,
-      usedBytes: pictureUsage(localStorage),
-      skipped: skippedPictures,
-      onChange: () => void refreshPictures().then(() => void showTreeList()),
-    }),
-  );
+/** Shows the gear that opens the settings screen. */
+function paintSettingsButton() {
+  const button = document.getElementById("settingsbtn");
+  if (button === null) return;
+  button.hidden = false;
+  button.replaceChildren(icon("gear"));
+  button.onclick = () => openSettings();
+}
+
+/** Opens the settings screen; Back returns to the tree list. */
+function openSettings() {
+  if (!(outline instanceof HTMLElement) || !(treesNav instanceof HTMLElement)) return;
+  view += 1;
+  syncSlot = null;
+  document.body.classList.add("reviewing");
+  treesNav.replaceChildren();
+  showSettings(outline, {
+    onBack: () => void showTreeList(),
+    storage: localStorage,
+    // The picture limit row needs the picture state of this file. After a change the pictures sync again.
+    deviceRows: () => [
+      capRow({
+        storage: localStorage,
+        usedBytes: pictureUsage(localStorage),
+        skipped: skippedPictures,
+        onChange: () => void refreshPictures(),
+      }),
+    ],
+  });
 }
 
 /** Opens the note extraction flow; Back returns to the tree list. */

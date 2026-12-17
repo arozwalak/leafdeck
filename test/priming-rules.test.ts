@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { readPrimingConfig, shouldPrime } from "../src/core/priming-rules.ts";
+import { shouldPrime } from "../src/core/priming-rules.ts";
 import type { ReviewEvent } from "../src/ports/review-log.ts";
 import type { LeafRow } from "../src/ports/vault-store.ts";
 
@@ -77,12 +77,4 @@ test("/p_off on a leaf or an ancestor stops priming; the closest tag wins, so /p
 test("the kill switch stops every leaf, even one tagged /p_on", () => {
   const on = row("ld-leaf", "ld-branch", { primingTag: "on" });
   assert.equal(ask({ leaf: on, rows: [BRANCH, on], config: { enabled: false, days: 7 } }), false);
-});
-
-test("readPrimingConfig: on by default, LEAFDECK_PRIMING=off kills it, LEAFDECK_PRIMING_DAYS sets the gap", () => {
-  assert.deepEqual(readPrimingConfig({}), { enabled: true, days: 7 });
-  assert.deepEqual(readPrimingConfig({ LEAFDECK_PRIMING: "off" }), { enabled: false, days: 7 });
-  assert.deepEqual(readPrimingConfig({ LEAFDECK_PRIMING: " OFF " }), { enabled: false, days: 7 });
-  assert.deepEqual(readPrimingConfig({ LEAFDECK_PRIMING: "on", LEAFDECK_PRIMING_DAYS: "3" }), { enabled: true, days: 3 });
-  for (const bad of ["0", "-2", "x", "", "2.5"]) assert.equal(readPrimingConfig({ LEAFDECK_PRIMING_DAYS: bad }).days, 7, `bad days ${bad}`);
 });

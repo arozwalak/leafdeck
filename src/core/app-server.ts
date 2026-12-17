@@ -16,6 +16,7 @@ import { NoteError, type NoteSource } from "../ports/note-source.ts";
 import { PictureError, type PictureFailure } from "../ports/picture-source.ts";
 import type { PictureCatalog } from "./picture-catalog.ts";
 import type { PictureService } from "./picture-service.ts";
+import type { SettingsService } from "./settings-service.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
 /** What the server needs from the question service. */
@@ -29,6 +30,9 @@ export type BatchDesk = Pick<BatchService, "build">;
 
 /** What the server needs from the picture service. */
 export type PictureDesk = Pick<PictureService, "get">;
+
+/** What the server needs from the settings service. */
+export type SettingsDesk = Pick<SettingsService, "read" | "save">;
 
 /** What the server needs from the note source. */
 export type NotesDesk = Pick<NoteSource, "listNotes">;
@@ -66,6 +70,8 @@ export interface AppServerOptions {
   pictures?: PictureDesk;
   /** Lists the pictures of a leaf for the primer. Absent: no leaf has pictures. */
   catalog?: Pick<PictureCatalog, "picturesFor">;
+  /** Shows and saves the study settings. Absent: the settings paths answer 501. */
+  settings?: SettingsDesk;
   /** Lists the notes of the vault. Absent when no vault folder is set: the notes paths answer 501. */
   notes?: NotesDesk;
   /** Turns a note into proposed leaves. Absent together with `notes`. */
@@ -385,6 +391,33 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
       return extraction.extract(noteId);
     });
     await replyNote(res, job);
+    return true;
+  }
+  if (path === "/api/settings" && (method === "GET" || method === "PUT")) {
+    if (options.settings === undefined) {
+      replyError(res, 501, "settings are not set up");
+      return true;
+    }
+    try {
+      if (method === "GET") {
+        await replyJson(res, options.settings.read());
+        return true;
+      }
+      const body = await readJson(req);
+      if (body === null || Array.isArray(body)) {
+        replyError(res, 400, "the body must be a JSON object");
+        return true;
+      }
+      const outcome = await options.settings.save(body);
+      if (outcome.ok) {
+        await replyJson(res, Promise.resolve(outcome.report));
+      } else {
+        res.writeHead(400, JSON_HEADERS);
+        res.end(JSON.stringify({ error: "settings not saved", errors: outcome.errors }));
+      }
+    } catch (error) {
+      replyError(res, 500, error instanceof Error ? error.message : String(error));
+    }
     return true;
   }
   if (method === "GET" && path === "/api/backup") {

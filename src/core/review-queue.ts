@@ -1,6 +1,7 @@
 import type { ReviewLog } from "../ports/review-log.ts";
 import { effectiveHistory } from "./leaf-history.ts";
-import { DEFAULT_RETENTION_SETTINGS, retentionFor, type Difficulty, type RetentionSettings, type YieldName } from "./retention-rules.ts";
+import { retentionFor, type Difficulty, type YieldName } from "./retention-rules.ts";
+import { fixedSettings, type SettingsView } from "./settings-source.ts";
 import type { Scheduler } from "../ports/scheduler.ts";
 import type { LeafRow, VaultStore } from "../ports/vault-store.ts";
 
@@ -40,7 +41,6 @@ export interface DueLeaf {
 
 const YIELD_RANK: Readonly<Record<string, number>> = { high: 0, medium: 1, low: 2 };
 /** Ten fresh leaves a day, unless the composition root sets another number. */
-const DEFAULT_NEW_PER_DAY = 10;
 
 /** One queue candidate with everything the rules need. */
 interface Candidate {
@@ -61,15 +61,14 @@ export class ReviewQueue {
   private readonly store: VaultStore;
   private readonly log: ReviewLog;
   private readonly scheduler: Scheduler;
-  private readonly newPerDay: number;
-  private readonly retention: RetentionSettings;
+  private readonly settings: SettingsView<"newPerDay" | "retention">;
 
-  constructor(store: VaultStore, log: ReviewLog, scheduler: Scheduler, options: { newPerDay?: number; retention?: RetentionSettings } = {}) {
+  /** The settings are read on every call, so a change in the app applies at once. */
+  constructor(store: VaultStore, log: ReviewLog, scheduler: Scheduler, settings: SettingsView<"newPerDay" | "retention"> = fixedSettings()) {
     this.store = store;
     this.log = log;
     this.scheduler = scheduler;
-    this.newPerDay = options.newPerDay ?? DEFAULT_NEW_PER_DAY;
-    this.retention = options.retention ?? DEFAULT_RETENTION_SETTINGS;
+    this.settings = settings;
   }
 
   /**
@@ -83,7 +82,7 @@ export class ReviewQueue {
 
   /** Like due, and also counts the fresh leaves that the daily limit holds back. */
   async plan(input: ReviewQueueInput): Promise<QueuePlan> {
-    const [tree, events] = await Promise.all([this.store.readTree(input.treeId), this.log.readAll()]);
+    const [tree, events, { newPerDay, retention: settings }] = await Promise.all([this.store.readTree(input.treeId), this.log.readAll(), this.settings.current()]);
     const byId = new Map<string, LeafRow>();
     for (const row of tree.leaves) {
       if (row.id !== null) byId.set(row.id, row);
@@ -110,13 +109,13 @@ export class ReviewQueue {
         fresh.push({ leaf, fileIndex: index, leafId });
         continue;
       }
-      const retention = retentionFor({ yield: this.yieldNameOf(leaf, byId), difficulty: this.effectiveDifficulty(leaf, byId) }, this.retention);
-      const verdict = await this.scheduler.nextDue({ leafId, history, retention });
+      const retention = retentionFor({ yield: this.yieldNameOf(leaf, byId), difficulty: this.effectiveDifficulty(leaf, byId) }, settings);
+      const verdict = await this.scheduler.nextDue({ leafId, history, retention, maxIntervalDays: settings.maxIntervalDays });
       if (verdict.dueAt > dueBy) continue;
       candidates.push(this.candidate(leafId, leaf, index, byId, "due", verdict.stability));
     }
     // A fixed number of fresh leaves a day, high yield first.
-    const freshLeft = Math.max(0, this.newPerDay + (input.extraNew ?? 0) - introducedToday.size - (input.plannedNew ?? 0));
+    const freshLeft = Math.max(0, newPerDay + (input.extraNew ?? 0) - introducedToday.size - (input.plannedNew ?? 0));
     const ranked = fresh.sort(
       (a, b) => this.rank(this.effectiveYield(a.leaf, byId)) - this.rank(this.effectiveYield(b.leaf, byId)) || a.fileIndex - b.fileIndex,
     );

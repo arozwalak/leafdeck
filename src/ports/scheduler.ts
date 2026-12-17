@@ -11,6 +11,8 @@ export interface LeafHistory {
   history: readonly ReviewEvent[];
   /** The target retention of the leaf as a fraction: 0.9 means 90 percent. It changes the intervals only. */
   retention: number;
+  /** No interval is longer than this many days. */
+  maxIntervalDays: number;
 }
 
 /** The scheduler verdict for one leaf. */

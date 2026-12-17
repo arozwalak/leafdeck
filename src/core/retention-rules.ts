@@ -40,10 +40,11 @@ export const DEFAULT_RETENTION_SETTINGS: RetentionSettings = {
   maxIntervalDays: DEFAULT_MAX_INTERVAL_DAYS,
 };
 /** A base retention is a percent in this range. */
-const MIN_PERCENT = 70;
-const MAX_PERCENT = 99;
-const MIN_DAYS = 30;
-const MAX_DAYS = 36_500;
+export const MIN_PERCENT = 70;
+export const MAX_PERCENT = 99;
+/** The maximum interval is a whole number of days in this range. */
+export const MIN_DAYS = 30;
+export const MAX_DAYS = 36_500;
 
 /** The target retention of a leaf: the base for its yield, one point per difficulty step from 3, clamped to 83 to 95 percent. */
 export function retentionFor(input: RetentionInput, settings: RetentionSettings): number {

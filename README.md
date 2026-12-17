@@ -25,13 +25,22 @@ Open http://127.0.0.1:8787. Each `.md` file in `<vault>/Leafdeck/` is one tree: 
 
 ## Settings
 
-Leafdeck has no settings screen and no config file of its own. Every setting is an environment variable. Three ways to set them:
+Leafdeck has no config file of its own. Server settings are environment variables. Seven of them, the study settings, can also be changed in the app without a restart (see below). Three ways to set the environment variables:
 
 - **`.env` file** in the repo folder (easiest). Copy `.env.example` to `.env` and edit it. `npm start` and `npm run snapshot` read it. `.env` is git-ignored, so your paths stay private.
 - **The shell**: `LEAFDECK_VAULT=... npm start`. A variable set in the shell wins over `.env`.
 - **A launchd service** (macOS): the `EnvironmentVariables` of the plist. See [deploy/README.md](deploy/README.md). A service started with plain `node src/main.ts` does not read `.env`.
 
 If a setting is missing or wrong, the app stops with a message that says what to set. It never guesses a folder.
+
+### The settings screen
+
+The gear in the header of the tree list opens the settings screen. It has two sections.
+
+- **Study** (kept on the server, needs a connection): new leaves a day, the three retention numbers, the longest wait, and the priming switch and its days. A row shows the value, the default, and a Reset link for a value you changed. Save applies the whole section at once, and the next queue call uses it: no restart. Low retention must not be above medium, and medium must not be above high. A saved retention or longest-wait change moves due dates of reviewed leaves at once, because Leafdeck works out every date from your whole grade history.
+- **This device** (kept on the phone, works offline): the limit for offline pictures and the tree list view (tiles or list).
+
+For each study setting the value comes from three places, in this order: what you saved in the app, then the environment variable (`LEAFDECK_NEW_PER_DAY`, `LEAFDECK_RETENTION_*`, `LEAFDECK_MAX_INTERVAL_DAYS`, `LEAFDECK_PRIMING`, `LEAFDECK_PRIMING_DAYS`), then the built-in default. Reset removes the saved value, so the environment value or the default applies again. Saved values live in the review log database, so the backup covers them. Everything else in the table (paths, port, host, database, AI provider, model, key) stays environment-only, so a wrong value cannot lock you out of the app.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -41,13 +50,13 @@ If a setting is missing or wrong, the app stops with a message that says what to
 | `PORT` | Port to listen on. | `8787` |
 | `LEAFDECK_HOST` | Address to bind. Use `0.0.0.0` only behind a tunnel or proxy that adds login. | `127.0.0.1` |
 | `LEAFDECK_DB` | SQLite file with your review history. | `~/.local/share/leafdeck/review-log.db` |
-| `LEAFDECK_NEW_PER_DAY` | New leaves that enter the queue each day. | `10` |
-| `LEAFDECK_RETENTION_LOW`, `LEAFDECK_RETENTION_MEDIUM`, `LEAFDECK_RETENTION_HIGH` | How much you want to remember, in percent, for a leaf of difficulty 3 and that yield (see [Tags](#tags)). From 70 to 99. | `85`, `90`, `93` |
-| `LEAFDECK_MAX_INTERVAL_DAYS` | The longest wait before a leaf comes back, in days. From 30 to 36500. | `365` |
+| `LEAFDECK_NEW_PER_DAY` | New leaves that enter the queue each day. Also a study setting in the app. | `10` |
+| `LEAFDECK_RETENTION_LOW`, `LEAFDECK_RETENTION_MEDIUM`, `LEAFDECK_RETENTION_HIGH` | How much you want to remember, in percent, for a leaf of difficulty 3 and that yield (see [Tags](#tags)). From 70 to 99. Also study settings in the app. | `85`, `90`, `93` |
+| `LEAFDECK_MAX_INTERVAL_DAYS` | The longest wait before a leaf comes back, in days. From 30 to 36500. Also a study setting in the app. | `365` |
 | `LEAFDECK_PROVIDER` | AI backend for questions and priming: `ollama` or `claude`. | `ollama` |
 | `LEAFDECK_OLLAMA_URL`, `LEAFDECK_MODEL` | Ollama server and model. `LEAFDECK_MODEL` also sets the Claude model. | `http://localhost:11434`, `glm-5.3-flash:cloud` (Claude: `claude-haiku-5-5`) |
 | `ANTHROPIC_API_KEY` | API key, needed when `LEAFDECK_PROVIDER=claude`. Keep it in `.env` or the shell, never in the repo. | none |
-| `LEAFDECK_PRIMING`, `LEAFDECK_PRIMING_DAYS` | `off` disables priming. Days between showings of one leaf. | on, `7` |
+| `LEAFDECK_PRIMING`, `LEAFDECK_PRIMING_DAYS` | `off` disables priming. Days between showings of one leaf. Also study settings in the app. | on, `7` |
 | `LEAFDECK_TYPES_FILE` | Note with custom question types. | `<trees folder>/_config/question-types.md` |
 | `LEAFDECK_SNAPSHOT_HOST`, `LEAFDECK_SNAPSHOT_DIR`, `LEAFDECK_BACKUP_STATUS` | Optional backup job (see deploy/README.md). | none |
 
@@ -80,7 +89,7 @@ Put a picture under a leaf in Obsidian with a line like `![[closure-scope.png]]`
 
 The server shrinks each picture to 1200 px on the long side with `sips`, which ships with macOS, and keeps the copy next to the database. Without `sips` (Linux) a picture cannot be shrunk and shows the grey line "cannot be read" until another resizer is plugged into the `ImageResizer` port. SVG and GIF go out as they are. A picture that cannot show gives a grey line on the card with the reason: not found, not downloaded from iCloud yet, too large (over 20 MB), or not saved offline. The study session never stops for it. The app never changes or removes a picture line when it writes an explanation.
 
-For offline study the phone keeps the pictures of the batch, up to a limit that you pick on the tree list ("Offline pictures", 100 MB by default). Pictures past the limit show the grey line when you are offline.
+For offline study the phone keeps the pictures of the batch, up to a limit that you pick in the settings screen ("Offline pictures", 100 MB by default). Pictures past the limit show the grey line when you are offline.
 
 ## Add leaves from a note
 

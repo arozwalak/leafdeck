@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { effectiveHistory } from "./leaf-history.ts";
 import { shouldPrime } from "./priming-rules.ts";
 import { trailOf } from "./question-service.ts";
-import type { PrimingConfig } from "./priming-rules.ts";
+import type { SettingsView } from "./settings-source.ts";
 import type { ExplanationEditor } from "../ports/explanation-editor.ts";
 import type { PrimingStore } from "../ports/priming-store.ts";
 import type { PrimingWriter } from "../ports/priming-writer.ts";
@@ -16,7 +16,8 @@ export interface PrimingServiceOptions {
   store: PrimingStore;
   log: ReviewLog;
   writer: PrimingWriter;
-  config: PrimingConfig;
+  /** The priming switch and gap. Read on every call, so a change in the app applies at once. */
+  settings: SettingsView<"priming">;
   /** The clock. Injected for tests. */
   now?: () => Date;
   /** Gets a line about a skipped priming. Defaults to the console. */
@@ -55,7 +56,7 @@ export class PrimingService {
   private readonly store: PrimingStore;
   private readonly writer: PrimingWriter;
   private readonly log: ReviewLog;
-  private readonly config: PrimingConfig;
+  private readonly settings: SettingsView<"priming">;
   private readonly now: () => Date;
   private readonly onError: (message: string) => void;
   /** Requests in progress by leaf, so a double request makes one model call. */
@@ -67,7 +68,7 @@ export class PrimingService {
     this.store = options.store;
     this.writer = options.writer;
     this.log = options.log;
-    this.config = options.config;
+    this.settings = options.settings;
     this.now = options.now ?? (() => new Date());
     this.onError = options.onError ?? ((message) => console.error(message));
   }
@@ -126,7 +127,7 @@ export class PrimingService {
     if (leaf === undefined) return null;
     const grades = effectiveHistory(await this.log.readAll()).get(input.leafId) ?? [];
     const lastPrimedAt = await this.store.lastPrimedAt(input.leafId);
-    if (!shouldPrime({ leaf, rows: tree.leaves, grades, lastPrimedAt, now: this.now().toISOString(), config: this.config })) return null;
+    if (!shouldPrime({ leaf, rows: tree.leaves, grades, lastPrimedAt, now: this.now().toISOString(), config: (await this.settings.current()).priming })) return null;
     const trail = trailOf(leaf, tree.leaves);
     if (leaf.explanation !== undefined) {
       const kind = await this.kindOf(input.leafId, leaf.explanation, bodyKeyOf(trail, leaf.body));

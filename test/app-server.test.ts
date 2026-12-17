@@ -1,5 +1,5 @@
 import { ExtractionError } from "../src/core/extraction-service.ts";
-import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk } from "../src/core/app-server.ts";
+import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk, SettingsDesk } from "../src/core/app-server.ts";
 import { PictureCatalog } from "../src/core/picture-catalog.ts";
 import { PictureError } from "../src/ports/picture-source.ts";
 import { NoteError } from "../src/ports/note-source.ts";
@@ -14,6 +14,9 @@ import { BatchService } from "../src/core/batch-service.ts";
 import { MemoryReviewLog } from "../src/adapters/memory/memory-review-log.ts";
 import { MemoryVaultStore } from "../src/adapters/memory/memory-vault-store.ts";
 import { FsrsScheduler } from "../src/adapters/fsrs/fsrs-scheduler.ts";
+import { fixedSettings, StoredSettingsSource, type SettingsView } from "../src/core/settings-source.ts";
+import { SettingsService } from "../src/core/settings-service.ts";
+import { MemorySettingsStore } from "../src/adapters/memory/memory-settings-store.ts";
 import { ReviewQueue } from "../src/core/review-queue.ts";
 import { MemoryBackupStatus } from "../src/adapters/memory/memory-backup-status.ts";
 import { VaultEditError, type TreeEditor } from "../src/ports/tree-editor.ts";
@@ -29,16 +32,16 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog; settings?: SettingsDesk; queueSettings?: SettingsView<"newPerDay" | "retention"> }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
-  const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay });
+  const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.queueSettings ?? fixedSettings(parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay }));
   const backup = parts?.backup ?? new MemoryBackupStatus();
   const editor = parts?.editor ?? idleEditor();
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
   const batch = new BatchService({ store, queue, editor, questions, priming, ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) });
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) }) };
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }), ...(parts?.settings === undefined ? {} : { settings: parts.settings }) }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -1200,3 +1203,114 @@ test("the primer and the batch list the pictures of a leaf next to its explanati
   });
 });
 
+/** A stack whose settings desk and queue share one store, as in the real app. */
+function settingsStack(root: string, rows: ReadonlyArray<{ id: string; body: string }> = []) {
+  const settingsStore = new MemorySettingsStore();
+  const source = new StoredSettingsSource(settingsStore, {});
+  const store = rows.length === 0 ? undefined : new MemoryVaultStore(rows.map((row) => ({ id: row.id, parentId: null, body: row.body })));
+  return { settingsStore, ...buildStack(root, { settings: new SettingsService({ store: settingsStore, source }), queueSettings: source, ...(store === undefined ? {} : { store }) }) };
+}
+
+async function putJson(base: string, path: string, body: unknown): Promise<Response> {
+  return fetch(new URL(path, base), { method: "PUT", body: typeof body === "string" ? body : JSON.stringify(body) });
+}
+
+test("GET /api/settings answers each study setting with value, default, source and limits", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = settingsStack(root);
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/settings", server.url));
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { settings: Record<string, unknown> };
+      assert.deepEqual(Object.keys(body.settings), ["newPerDay", "retentionLow", "retentionMedium", "retentionHigh", "maxIntervalDays", "primingEnabled", "primingDays"]);
+      assert.deepEqual(body.settings["retentionHigh"], { value: 93, default: 93, fallback: 93, source: "default", kind: "percent", min: 70, max: 99 });
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("PUT /api/settings saves, answers with the new settings, and a later GET shows them", async () => {
+  await withTreeDir(async (root) => {
+    const { server, settingsStore } = settingsStack(root);
+    try {
+      await server.ready;
+      const put = await putJson(server.url, "/api/settings", { retentionHigh: 95, primingEnabled: false });
+      assert.equal(put.status, 200);
+      const saved = (await put.json()) as { settings: Record<string, { value: unknown; source: string }> };
+      assert.deepEqual([saved.settings["retentionHigh"]?.value, saved.settings["retentionHigh"]?.source], [95, "saved"]);
+      const got = (await (await fetch(new URL("/api/settings", server.url))).json()) as typeof saved;
+      assert.equal(got.settings["primingEnabled"]?.value, false);
+      assert.deepEqual(await settingsStore.readAll(), { retentionHigh: 95, primingEnabled: false });
+      const reset = (await (await putJson(server.url, "/api/settings", { retentionHigh: null })).json()) as typeof saved;
+      assert.deepEqual([reset.settings["retentionHigh"]?.value, reset.settings["retentionHigh"]?.source], [93, "default"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("PUT /api/settings with a bad field answers 400 with a message per field, and saves nothing", async () => {
+  await withTreeDir(async (root) => {
+    const { server, settingsStore } = settingsStack(root);
+    try {
+      await server.ready;
+      const res = await putJson(server.url, "/api/settings", { newPerDay: 5, retentionLow: 12, bogus: 1 });
+      assert.equal(res.status, 400);
+      const body = (await res.json()) as { error: string; errors: Record<string, string> };
+      assert.equal(typeof body.error, "string");
+      assert.deepEqual(Object.keys(body.errors).sort(), ["bogus", "retentionLow"]);
+      assert.deepEqual(await settingsStore.readAll(), {});
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("PUT /api/settings with a body that is not a JSON object answers 400", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = settingsStack(root);
+    try {
+      await server.ready;
+      for (const body of ["not json", "[1,2]", "7"]) {
+        const res = await putJson(server.url, "/api/settings", body);
+        assert.equal(res.status, 400, body);
+        assert.equal(typeof ((await res.json()) as { error: string }).error, "string");
+      }
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("the settings paths answer 501 when no settings are set up", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/settings", server.url))).status, 501);
+      assert.equal((await putJson(server.url, "/api/settings", {})).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("a saved new-leaves-a-day number changes the very next queue answer", async () => {
+  await withTreeDir(async (root) => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ id: `ld-fresh${i}`, body: `Fresh ${i}` }));
+    const { server } = settingsStack(root, rows);
+    try {
+      await server.ready;
+      const count = async () => ((await (await fetch(new URL("/api/queue/t1", server.url))).json()) as unknown[]).length;
+      assert.equal(await count(), 5);
+      assert.equal((await putJson(server.url, "/api/settings", { newPerDay: 2 })).status, 200);
+      assert.equal(await count(), 2);
+      assert.equal((await putJson(server.url, "/api/settings", { newPerDay: null })).status, 200);
+      assert.equal(await count(), 5);
+    } finally {
+      server.close();
+    }
+  });
+});

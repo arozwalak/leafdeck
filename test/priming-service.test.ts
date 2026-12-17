@@ -8,6 +8,8 @@ import { FileVaultStore } from "../src/adapters/files/file-vault-store.ts";
 import { MemoryPrimingStore } from "../src/adapters/memory/memory-priming-store.ts";
 import { MemoryReviewLog } from "../src/adapters/memory/memory-review-log.ts";
 import { PrimingService } from "../src/core/priming-service.ts";
+import { MemorySettingsStore } from "../src/adapters/memory/memory-settings-store.ts";
+import { fixedSettings, StoredSettingsSource, type SettingsView } from "../src/core/settings-source.ts";
 import type { PrimingWriter } from "../src/ports/priming-writer.ts";
 import type { FlaggedText } from "../src/ports/priming-store.ts";
 
@@ -21,6 +23,7 @@ const TREE = `# Tree
 interface Options {
   tree?: string;
   config?: { enabled: boolean; days: number };
+  settings?: SettingsView<"priming">;
   quietMs?: number;
   write?: (call: number) => string | Error;
   errors?: string[];
@@ -43,7 +46,7 @@ async function setup(options: Options = {}) {
     },
   };
   const now = { value: new Date("2026-12-15T12:00:00.000Z") };
-  const service = new PrimingService({ vault, editor: vault, store, log, writer, config: options.config ?? { enabled: true, days: 7 }, now: () => now.value, onError: (message) => void options.errors?.push(message) });
+  const service = new PrimingService({ vault, editor: vault, store, log, writer, settings: options.settings ?? fixedSettings({ priming: options.config ?? { enabled: true, days: 7 } }), now: () => now.value, onError: (message) => void options.errors?.push(message) });
   return { service, store, log, calls, vault, now, read: () => readFile(file, "utf8"), file };
 }
 
@@ -207,4 +210,15 @@ test("two requests at once make one model call and one write", async () => {
   assert.deepEqual(a, b);
   assert.equal(calls.length, 1);
   assert.equal((await read()).split("Written text 1.").length, 2);
+});
+
+test("live: the kill switch and the gap are read on each call, so a saved change needs no restart", async () => {
+  const settings = new MemorySettingsStore();
+  await settings.apply({ set: { primingEnabled: false }, remove: [] });
+  const { service, calls } = await setup({ settings: new StoredSettingsSource(settings, {}) });
+  assert.equal(await service.primingFor(ASK), null, "switched off");
+  assert.equal(calls.length, 0);
+  await settings.apply({ set: { primingEnabled: true }, remove: [] });
+  assert.notEqual(await service.primingFor(ASK), null, "switched on again, same service");
+  assert.equal(calls.length, 1);
 });

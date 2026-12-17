@@ -13,10 +13,13 @@ import { FileQuestionTypeSource } from "./adapters/files/file-question-type-sour
 import { ClaudeProvider } from "./adapters/claude/claude-provider.ts";
 import { OllamaProvider } from "./adapters/ollama/ollama-provider.ts";
 import { SqlitePrimingStore } from "./adapters/sqlite/sqlite-priming-store.ts";
+import { SqliteSettingsStore } from "./adapters/sqlite/sqlite-settings-store.ts";
 import { SqliteSettledStore } from "./adapters/sqlite/sqlite-settled-store.ts";
 import { SqliteQuestionStore } from "./adapters/sqlite/sqlite-question-store.ts";
 import { AiPrimingWriter } from "./core/priming-writer.ts";
-import { readPrimingConfig } from "./core/priming-rules.ts";
+import { SettingsService } from "./core/settings-service.ts";
+import { StoredSettingsSource } from "./core/settings-source.ts";
+import { envOverrides } from "./core/study-settings.ts";
 import { PrimingService } from "./core/priming-service.ts";
 import { ApplyService } from "./core/apply-service.ts";
 import { ExtractionService } from "./core/extraction-service.ts";
@@ -25,7 +28,6 @@ import { PictureService } from "./core/picture-service.ts";
 import { QuestionService } from "./core/question-service.ts";
 import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
-import { readRetentionConfig } from "./core/retention-rules.ts";
 import { ReviewQueue } from "./core/review-queue.ts";
 import { startAppServer } from "./core/app-server.ts";
 import { BatchService } from "./core/batch-service.ts";
@@ -52,12 +54,10 @@ mkdirSync(dirname(dbPath), { recursive: true });
 
 const store = new FileVaultStore({ root: treesDir });
 const log = new SqliteReviewLog({ path: dbPath });
-// Ten fresh leaves a day by default. LEAFDECK_NEW_PER_DAY overrides it, for example for testing.
-const requested = Number(process.env["LEAFDECK_NEW_PER_DAY"] ?? 10);
-const newPerDay = Number.isInteger(requested) && requested >= 0 ? requested : 10;
-// How soon a leaf comes back depends on its yield and difficulty tags. The four numbers are settings.
-const retention = stopOnConfigError(() => readRetentionConfig(process.env));
-const queue = new ReviewQueue(store, log, new FsrsScheduler({ maxIntervalDays: retention.maxIntervalDays }), { newPerDay, retention });
+// Study settings: what the user saved in the app, else the environment, else the default. Services read them on every call.
+const settingsStore = new SqliteSettingsStore({ path: dbPath });
+const settings = new StoredSettingsSource(settingsStore, stopOnConfigError(() => envOverrides(process.env)));
+const queue = new ReviewQueue(store, log, new FsrsScheduler(), settings);
 const backup = new FileBackupStatus({ path: process.env["LEAFDECK_BACKUP_STATUS"] ?? join(dirname(dbPath), "last-snapshot") });
 // LEAFDECK_PROVIDER picks the AI backend. A signed-in local Ollama serves cloud models without a key here.
 const providerConfig = stopOnConfigError(() => readProviderConfig(process.env));
@@ -65,14 +65,14 @@ const provider = buildProvider(providerConfig);
 // The custom question types live in a note in the vault, in a subfolder the tree list ignores.
 const types = new FileQuestionTypeSource({ path: process.env["LEAFDECK_TYPES_FILE"] ?? join(treesDir, "_config", "question-types.md") });
 const questions = new QuestionService({ vault: store, store: new SqliteQuestionStore({ path: dbPath }), provider, types });
-// Priming: LEAFDECK_PRIMING=off is the kill switch, LEAFDECK_PRIMING_DAYS the gap between showings.
+// Priming: the kill switch and the gap between showings are study settings.
 const priming = new PrimingService({
   vault: store,
   editor: store,
   store: new SqlitePrimingStore({ path: dbPath }),
   log,
   writer: new AiPrimingWriter(provider),
-  config: readPrimingConfig(process.env),
+  settings,
 });
 const catalog = new PictureCatalog({ store });
 const batch = new BatchService({ store, queue, editor: store, questions, priming, catalog });
@@ -101,6 +101,7 @@ const server = startAppServer({
   batch,
   ai: { provider: providerConfig.kind, model: providerConfig.model },
   catalog,
+  settings: new SettingsService({ store: settingsStore, source: settings }),
   ...(pictures === undefined ? {} : { pictures }),
   ...(notes === undefined || extraction === undefined || apply === undefined ? {} : { notes, extraction, apply }),
 });
