@@ -12,6 +12,7 @@ import { answerLines, isReveal } from "./quiz-shape.js";
 import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
 import { decideUpdate, healApp, readServerBuild } from "./app-update.js";
+import { notesAvailable, showExtract } from "./extract-screen.js";
 import { Outbox } from "./outbox.js";
 import { otherMode, readViewMode, saveViewMode } from "./tree-view.js";
 import { ReviewSession } from "./review-session.js";
@@ -33,7 +34,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "16";
+const BUILD = "17";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -143,6 +144,30 @@ async function showTreeList() {
   syncSlot = el("p", "notice");
   paintTrees(trees, offline, warning, readViewMode(localStorage));
   void paintSync();
+  if (!offline) void offerExtract(view);
+}
+
+/** Whether the server offers notes: asked once per page load. Null until it answered. */
+let notesOffered = null;
+
+/** Adds the "Add from a note" button under the trees, when the server has notes and the tree list is still open. */
+async function offerExtract(shownView) {
+  if (notesOffered === null) notesOffered = await notesAvailable();
+  if (!notesOffered || view !== shownView || !(outline instanceof HTMLElement)) return;
+  const button = el("button", "extract", "Add from a note");
+  button.type = "button";
+  button.onclick = () => void openExtract();
+  outline.append(button);
+}
+
+/** Opens the note extraction flow; Back returns to the tree list. */
+function openExtract() {
+  if (!(outline instanceof HTMLElement) || !(treesNav instanceof HTMLElement)) return;
+  view += 1;
+  syncSlot = null;
+  document.body.classList.add("reviewing");
+  treesNav.replaceChildren();
+  showExtract(outline, () => void showTreeList());
 }
 
 /** Draws the trees as a grid of tiles or a list of rows, and sets the toggle that switches between them. */

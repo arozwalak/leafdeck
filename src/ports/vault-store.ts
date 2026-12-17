@@ -28,6 +28,8 @@ export interface LeafRow {
   primingTag?: "off" | "on";
   /** The indented text under the bullet, one line per file line. Undefined when the leaf has none. */
   explanation?: string;
+  /** The title of the note this leaf was extracted from, from its "From [[title]]" detail line. Study cards do not show it. */
+  source?: string;
 }
 
 /** The full content of one tree at one moment in time. */

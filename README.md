@@ -70,6 +70,12 @@ Indented plain lines under a bullet are its explanation. Leafdeck shows them aft
 
 The app keeps a batch on the device: every leaf due in the next 14 days, plus the new leaves of the day, each with its question and priming text. With no connection, or after the login ran out, you study from that batch. Grades wait on the device and go to the server when the app opens, comes back to the front, or the network returns. The tree list shows how many grades wait. The server refuses a grade it already has, so a repeat is safe. Flagging, editing and "Learn 5 more" need the server.
 
+## Add leaves from a note
+
+With `LEAFDECK_VAULT` set, the tree list has an "Add from a note" button. Pick a markdown note of your vault (the trees folder and dot folders are not offered). The model reads the whole note, so its full text goes to the AI provider you chose, as leaf text does. It proposes leaves for your existing trees, with a parent, new branch names, an explanation, and a flag when a leaf looks like one you already have or contradicts one. The flags are advice: you tick, edit or move each proposal, then press "Add chosen". Nothing is written before that.
+
+A written leaf gets a detail line `From [[note title]]`. Study cards do not show it. A duplicate can replace the leaf you have: that leaf keeps its id and its history. A proposal that you leave unticked stays hidden when you extract the same note again. A proposal is hidden only when the model words it the same way as before. A leaf added under a leaf that has no sub-bullets turns that leaf into a branch, and the screen warns about it.
+
 ## Structure
 
 - `src/ports/`: the seams (vault store, review log, scheduler, AI provider, stores).

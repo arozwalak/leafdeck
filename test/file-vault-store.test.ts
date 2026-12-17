@@ -197,3 +197,26 @@ test("readTree reads /p_off and /p_on: own tag only, stripped from the body, any
     assert.equal(byId("ld-b00005")?.primingTag, undefined);
   });
 });
+
+const WITH_SOURCE = `- Python ^ld-000001
+  - Decorators ^ld-000002
+    A decorator wraps a function.
+    From [[Python notes]]
+  - Closures ^ld-000003
+    From [[Python notes]]
+  - Generators ^ld-000004
+    A generator pauses at yield.
+`;
+
+test("a From line is the leaf's source, not part of its explanation", async () => {
+  await withVault({ "python.md": WITH_SOURCE }, async (store) => {
+    const [, decorators, closures, generators] = (await store.readTree("python")).leaves;
+    assert.equal(decorators?.source, "Python notes");
+    assert.equal(decorators?.explanation, "A decorator wraps a function.");
+    assert.equal(closures?.source, "Python notes");
+    assert.equal(closures?.explanation, undefined);
+    assert.equal(generators?.source, undefined);
+    assert.equal(generators?.explanation, "A generator pauses at yield.");
+  });
+});
+

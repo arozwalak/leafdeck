@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ConfigError } from "../src/core/config-error.ts";
-import { readVaultConfig } from "../src/core/vault-config.ts";
+import { readNotesRoot, readVaultConfig } from "../src/core/vault-config.ts";
 
 /** Folders that "exist" in a test: the check is injected, so no disk is touched. */
 const folders = (...paths: string[]) => ({ isDirectory: (path: string) => paths.includes(path), home: "/tmp/reader" });
@@ -74,4 +74,20 @@ test("an empty value counts as not set", () => {
   const probe = folders("/vaults/notes", "/vaults/notes/Leafdeck");
   assert.equal(readVaultConfig({ LEAFDECK_TREES: "", LEAFDECK_VAULT: "/vaults/notes", LEAFDECK_TREES_FOLDER: " " }, probe), "/vaults/notes/Leafdeck");
   assert.match(failure({ LEAFDECK_VAULT: "  ", LEAFDECK_TREES: "" }, probe).fact, /no vault/i);
+});
+
+test("the notes root is the vault folder when LEAFDECK_VAULT is set", () => {
+  assert.equal(readNotesRoot({ LEAFDECK_VAULT: "/vaults/notes" }, folders("/vaults/notes")), "/vaults/notes");
+});
+
+test("a leading ~ in the vault path is the home folder", () => {
+  assert.equal(readNotesRoot({ LEAFDECK_VAULT: "~/vault" }, folders("/tmp/reader/vault")), "/tmp/reader/vault");
+});
+
+test("without LEAFDECK_VAULT there is no notes root: notes stay off", () => {
+  assert.equal(readNotesRoot({ LEAFDECK_TREES: "/elsewhere/trees" }, folders("/elsewhere/trees")), null);
+});
+
+test("a vault path that is not a folder is a config error, also when LEAFDECK_TREES is set", () => {
+  assert.throws(() => readNotesRoot({ LEAFDECK_VAULT: "/missing", LEAFDECK_TREES: "/elsewhere/trees" }, folders("/elsewhere/trees")), ConfigError);
 });

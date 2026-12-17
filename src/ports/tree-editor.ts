@@ -16,8 +16,12 @@ export class VaultEditError extends Error {
  * only reads, so it never depends on the write side (interface segregation).
  */
 export interface TreeEditor {
-  /** Adds a leaf as the last child of `parentId`, or at the top when null. Returns the new block id. */
-  addLeaf(input: { treeId: string; parentId: string | null; body: string }): Promise<{ leafId: string }>;
+  /**
+   * Adds a leaf as the last child of `parentId`, or at the top when null. Returns the new block id.
+   * `branches` names branches to put it under, outermost first: one with that name is reused, a missing one is made.
+   * `explanation` becomes detail lines under the leaf; `source` is the title of the note it came from.
+   */
+  addLeaf(input: { treeId: string; parentId: string | null; body: string; branches?: readonly string[]; explanation?: string; source?: string }): Promise<{ leafId: string }>;
   /** Replaces the text of a leaf. Its id, tags and history stay. */
   rewordLeaf(input: { treeId: string; leafId: string; body: string }): Promise<void>;
   /** Gives an id to every bullet that has none. Returns how many it added. */

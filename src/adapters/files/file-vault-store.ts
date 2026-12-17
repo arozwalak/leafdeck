@@ -3,8 +3,8 @@ import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 
-import { addChild, clearExplanation, rewordLeaf, setExplanation, stampIds } from "../../core/outline-edit.ts";
-import { classifyLines, widthOf } from "../../core/outline-lines.ts";
+import { addLeafPath, clearExplanation, rewordLeaf, setExplanation, stampIds } from "../../core/outline-edit.ts";
+import { classifyLines, readSourceLine, widthOf } from "../../core/outline-lines.ts";
 import { parsePrimingTag, PRIMING_TAG } from "../../core/priming-tags.ts";
 import { parseQuestionTag, QUESTION_TAG } from "../../core/question-tags.ts";
 import type { ExplanationEditor } from "../../ports/explanation-editor.ts";
@@ -80,6 +80,7 @@ function parseOutline(markdown: string): LeafRow[] {
   const ancestors: Array<{ indent: number; id: string }> = [];
   // Detail text per row, and the indent of the bullet that owns the lines read next.
   const details = new Map<LeafRow, string[]>();
+  const sources = new Map<LeafRow, string>();
   let ownerIndent = 0;
 
   const kinds = classifyLines(lines);
@@ -93,7 +94,9 @@ function parseOutline(markdown: string): LeafRow[] {
         const last = rows[rows.length - 1];
         if (detailId !== null && last !== undefined && last.id === null) last.id = detailId;
         const text = line.replace(BLOCK_ID, "").trim();
-        if (last !== undefined && text !== "" && widthOf(line) > ownerIndent) details.set(last, [...(details.get(last) ?? []), text]);
+        const source = readSourceLine(text);
+        if (last !== undefined && source !== null && widthOf(line) > ownerIndent) sources.set(last, source);
+        else if (last !== undefined && text !== "" && widthOf(line) > ownerIndent) details.set(last, [...(details.get(last) ?? []), text]);
       }
       continue;
     }
@@ -117,6 +120,7 @@ function parseOutline(markdown: string): LeafRow[] {
     rows.push(row);
   }
   for (const [row, lines] of details) row.explanation = lines.join("\n");
+  for (const [row, title] of sources) row.source = title;
   return rows;
 }
 
@@ -143,14 +147,29 @@ export class FileVaultStore implements VaultStore, TreeEditor, ExplanationEditor
     return /^[^/\\.][^/\\]*$/.test(treeId) ? join(this.root, `${treeId}.md`) : null;
   }
 
-  async addLeaf(input: { treeId: string; parentId: string | null; body: string }): Promise<{ leafId: string }> {
+  async addLeaf(input: Parameters<TreeEditor["addLeaf"]>[0]): Promise<{ leafId: string }> {
     return this.edit(input.treeId, (markdown) => {
-      let leafId = this.newId();
-      for (let tries = 0; markdown.includes(`^${leafId}`); tries++) {
-        if (tries >= 20) throw new VaultEditError("conflict", "could not make a unique id");
-        leafId = this.newId();
-      }
-      return { markdown: addChild(markdown, input.parentId, input.body, leafId), result: { leafId } };
+      // Every new bullet gets an id that no line of the file and no earlier new bullet has.
+      const issued = new Set<string>();
+      const nextId = (): string => {
+        for (let tries = 0; tries < 20; tries++) {
+          const id = this.newId();
+          if (!markdown.includes(`^${id}`) && !issued.has(id)) return issued.add(id), id;
+        }
+        throw new VaultEditError("conflict", "could not make a unique id");
+      };
+      const { markdown: next, leafId } = addLeafPath(
+        markdown,
+        {
+          parentId: input.parentId,
+          branches: input.branches ?? [],
+          body: input.body,
+          ...(input.explanation === undefined ? {} : { explanation: input.explanation }),
+          ...(input.source === undefined ? {} : { source: input.source }),
+        },
+        nextId,
+      );
+      return { markdown: next, result: { leafId } };
     });
   }
 

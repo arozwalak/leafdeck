@@ -66,3 +66,26 @@ body.reviewing #outline{margin-top:0}
 .learnmore button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:12px 16px;min-height:44px;cursor:pointer}
 .primertext{font-size:1.2rem;white-space:pre-wrap;margin:0}
 .explain{color:#6d6a61;white-space:pre-wrap;margin-top:12px}
+button.extract{display:block;margin:16px 0 0;border:1px solid #161614;background:none;color:inherit;font:inherit;padding:10px 14px;min-height:44px;cursor:pointer}
+.extract input[type=search],.extract input[type=text],.extract textarea,.extract select{box-sizing:border-box;width:100%;font:inherit;font-size:16px;padding:10px;border:1px solid #161614;background:none;color:inherit}
+.extract textarea{margin-top:6px;resize:vertical}
+.extract .proposal .top textarea{margin-top:0;flex:1}
+.extract .notes{display:flex;flex-direction:column;margin-top:8px}
+.extract .note{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:0;border-bottom:1px solid #d6d3c8;background:none;color:inherit;font:inherit;padding:10px 0;min-height:44px;cursor:pointer}
+.extract .note .path{color:#6d6a61;font-size:.85rem}
+.extract .tree-section h3{margin:20px 0 6px;font-size:1.1rem}
+.extract .row{padding:4px 0;color:#6d6a61}
+.extract .row.newbranch{color:#161614;font-style:italic}
+.extract .flag{margin-left:8px;color:#8a3b2e;font-variant:small-caps}
+.extract .more{margin-left:8px;color:#6d6a61}
+.extract .proposal{margin:6px 0;padding:8px;border:1px solid #161614;border-left-width:4px}
+.extract .proposal .top{display:flex;align-items:center;gap:8px}
+.extract .proposal .top input[type=checkbox]{width:22px;height:22px;flex:none}
+.extract .notes-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.extract .notes-line select{width:auto}
+.extract .link{border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;min-height:44px;padding:0 8px}
+.extract .move{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.extract .bar{position:sticky;bottom:0;display:flex;gap:8px;padding:10px 0;margin-top:16px;background:#e8e6df;border-top:1px solid #a9a69c}
+.extract .bar button,.extract .primary,.extract .move button{border:1px solid #161614;background:none;color:inherit;font:inherit;padding:0 14px;min-height:44px;cursor:pointer}
+.extract .bar .primary,.extract button.primary{background:#161614;color:#e8e6df}
+.extract .bar button:disabled{opacity:.4;cursor:default}

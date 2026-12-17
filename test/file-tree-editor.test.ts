@@ -126,3 +126,46 @@ test("stampIds does not rewrite a file that has all ids", async () => {
     assert.equal((await stat(path)).ino, before);
   });
 });
+
+test("addLeaf can make branches, and add an explanation and a source: one write, all readable", async () => {
+  await withVault(async ({ root, make }) => {
+    const store = make();
+    const { leafId } = await store.addLeaf({
+      treeId: "t",
+      parentId: "ld-aaaaaa",
+      branches: ["Syntax"],
+      body: "The at sign is sugar",
+      explanation: "It means f = log(f).",
+      source: "Python notes",
+    });
+    const rows = (await store.readTree("t")).leaves;
+    const branch = rows.find((row) => row.body === "Syntax");
+    assert.equal(branch?.parentId, "ld-aaaaaa");
+    assert.match(branch?.id ?? "", /^ld-[0-9a-f]{6}$/);
+    assert.deepEqual(rows.find((row) => row.id === leafId), { id: leafId, parentId: branch?.id, body: "The at sign is sugar", explanation: "It means f = log(f).", source: "Python notes" });
+    const file = await readFile(join(root, "t.md"), "utf8");
+    assert.ok(file.includes(`    - The at sign is sugar ^${leafId}\n      It means f = log(f).\n      From [[Python notes]]\n`));
+  });
+});
+
+test("addLeaf reuses a branch that is already there: a second leaf in the same run shares it", async () => {
+  await withVault(async ({ make }) => {
+    const store = make();
+    await store.addLeaf({ treeId: "t", parentId: null, branches: ["Testing"], body: "Use fakes at the ports" });
+    await store.addLeaf({ treeId: "t", parentId: null, branches: ["testing"], body: "Test at the seams" });
+    const rows = (await store.readTree("t")).leaves;
+    assert.equal(rows.filter((row) => row.body === "Testing").length, 1);
+    const testing = rows.find((row) => row.body === "Testing");
+    assert.equal(rows.filter((row) => row.parentId === testing?.id).length, 2);
+  });
+});
+
+test("a bad branch name or source is refused as invalid and writes nothing", async () => {
+  await withVault(async ({ root, make }) => {
+    const store = make();
+    for (const input of [{ branches: [""] }, { source: "a]]b" }, { explanation: "- a bullet" }]) {
+      await assert.rejects(store.addLeaf({ treeId: "t", parentId: null, body: "x", ...input }), (error: unknown) => error instanceof VaultEditError && error.kind === "invalid");
+    }
+    assert.equal(await readFile(join(root, "t.md"), "utf8"), TREE);
+  });
+});

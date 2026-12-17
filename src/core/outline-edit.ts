@@ -1,5 +1,5 @@
 import { VaultEditError } from "../ports/tree-editor.ts";
-import { classifyLines, widthOf } from "./outline-lines.ts";
+import { classifyLines, readSourceLine, sourceLineOf, widthOf } from "./outline-lines.ts";
 
 /** One block id at the end of a line, the same shape the reader accepts. */
 const BLOCK_ID = /\s\^([a-z0-9-]+)\s*$/;
@@ -106,25 +106,89 @@ export function stampIds(markdown: string, newId: () => string): string {
 
 /** Inserts a new last child under `parentId`, or a top-level bullet when null. Returns the new text. */
 export function addChild(markdown: string, parentId: string | null, body: string, newId: string): string {
-  const text = cleanBody(body);
-  const lines = markdown.split("\n");
-  let at: number;
-  let prefix: string;
-  if (parentId === null) {
+  return addLeafPath(markdown, { parentId, branches: [], body }, () => newId).markdown;
+}
+
+/** Where a new bullet goes: the line to insert at, and the indent it takes. */
+function slotUnder(lines: readonly string[], parent: number | null): { at: number; prefix: string } {
+  if (parent === null) {
     let last = lines.length - 1;
     while (last >= 0 && (lines[last] ?? "").trim() === "") last--;
-    at = last + 1;
-    prefix = "";
-  } else {
-    const parent = findBullet(lines, parentId);
-    if (parent < 0) throw new VaultEditError("unknown", `unknown leaf: ${parentId}`);
-    const end = subtreeEnd(lines, parent);
-    at = end + 1;
-    const firstChild = lines.slice(parent + 1, end + 1).find((line) => BULLET.test(line));
-    prefix = firstChild !== undefined ? leadingOf(firstChild) : `${leadingOf(lines[parent] ?? "")}  `;
+    return { at: last + 1, prefix: "" };
   }
-  lines.splice(at, 0, `${prefix}- ${text} ^${newId}`);
-  return lines.join("\n");
+  const end = subtreeEnd(lines, parent);
+  const firstChild = lines.slice(parent + 1, end + 1).find((line) => BULLET.test(line));
+  return { at: end + 1, prefix: firstChild !== undefined ? leadingOf(firstChild) : `${leadingOf(lines[parent] ?? "")}  ` };
+}
+
+/** The bullet text without its block id and tags, for comparing branch names. */
+function plainBody(line: string): string {
+  return (/^\s*-\s+(.*)$/.exec(line)?.[1] ?? "").replace(BLOCK_ID, "").replace(TAG, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** The line of the direct child bullet of `parent` (null = top level) that has this name, or -1. */
+function findChild(lines: readonly string[], parent: number | null, name: string): number {
+  const kinds = classifyLines(lines);
+  const from = parent === null ? 0 : parent + 1;
+  const to = parent === null ? lines.length - 1 : subtreeEnd(lines, parent);
+  const bullets: number[] = [];
+  for (let i = from; i <= to; i++) if (kinds[i]?.kind === "content" && BULLET.test(lines[i] ?? "")) bullets.push(i);
+  // The direct children sit at the shallowest indent among the bullets in range.
+  const shallowest = Math.min(...bullets.map((i) => widthOf(lines[i] ?? "")));
+  return bullets.find((i) => widthOf(lines[i] ?? "") === shallowest && plainBody(lines[i] ?? "") === name.toLowerCase()) ?? -1;
+}
+
+/** One title for a source line: one line, no brackets. */
+function cleanSource(title: string): string {
+  const text = title.trim();
+  if (text === "" || /[\r\n[\]]/.test(text)) throw new VaultEditError("invalid", "source note title is empty or has brackets or line breaks");
+  return text;
+}
+
+export interface LeafPathInput {
+  /** The bullet to start under, or null for the top of the tree. */
+  parentId: string | null;
+  /** Branch names under the parent, outermost first. An existing branch of that name is reused. */
+  branches: readonly string[];
+  /** The leaf sentence. */
+  body: string;
+  /** Detail lines under the leaf. Plain text. */
+  explanation?: string;
+  /** The title of the note the leaf came from. Becomes a "From [[title]]" detail line. */
+  source?: string;
+}
+
+/**
+ * Adds a leaf at the end of a branch path in one edit. Missing branches are made, each with an id.
+ * `nextId` is called once per new bullet: branches first, then the leaf. Returns the new text and the leaf id.
+ */
+export function addLeafPath(markdown: string, input: LeafPathInput, nextId: () => string): { markdown: string; leafId: string } {
+  const body = cleanBody(input.body);
+  const branches = input.branches.map((name) => cleanBody(name));
+  const explanation = input.explanation === undefined ? [] : cleanExplanation(input.explanation);
+  const source = input.source === undefined ? null : cleanSource(input.source);
+  const lines = markdown.split("\n");
+
+  let parent: number | null = null;
+  if (input.parentId !== null) {
+    parent = findBullet(lines, input.parentId);
+    if (parent < 0) throw new VaultEditError("unknown", `unknown leaf: ${input.parentId}`);
+  }
+  for (const name of branches) {
+    const found = findChild(lines, parent, name);
+    if (found >= 0) {
+      parent = found;
+      continue;
+    }
+    const { at, prefix } = slotUnder(lines, parent);
+    lines.splice(at, 0, `${prefix}- ${name} ^${nextId()}`);
+    parent = at;
+  }
+  const leafId = nextId();
+  const { at, prefix } = slotUnder(lines, parent);
+  const detail = [...explanation, ...(source === null ? [] : [sourceLineOf(source)])].map((line) => `${prefix}  ${line}`);
+  lines.splice(at, 0, `${prefix}- ${body} ^${leafId}`, ...detail);
+  return { markdown: lines.join("\n"), leafId };
 }
 
 /** Replaces the text of the bullet that owns `leafId`. Tags and block id stay. */
@@ -186,11 +250,14 @@ export function setExplanation(markdown: string, leafId: string, text: string): 
   const written = clean.map((line) => `${indent}${line}`);
   const old = lines.slice(range.first, range.count + range.first);
   const marked = old.find((line) => BLOCK_ID.test(line));
+  // The source line is not part of the explanation: it stays after the new lines.
+  const sources = old.filter((line) => readSourceLine(line) !== null);
   if (marked !== undefined) {
     const id = BLOCK_ID.exec(marked)?.[0].trim() ?? "";
     if (marked.replace(BLOCK_ID, "").trim() === "") written.push(`${indent}${id}`);
     else written[written.length - 1] += ` ${id}`;
   }
+  written.push(...sources.map((line) => `${indent}${line.trim()}`));
   lines.splice(range.first, range.count, ...written);
   return lines.join("\n");
 }
@@ -202,9 +269,11 @@ export function clearExplanation(markdown: string, leafId: string): string {
   if (index < 0) throw new VaultEditError("unknown", `unknown leaf: ${leafId}`);
   const range = explanationRange(lines, index);
   if (range.count === 0) return markdown;
-  const marked = lines.slice(range.first, range.first + range.count).find((line) => BLOCK_ID.test(line));
+  const old = lines.slice(range.first, range.first + range.count);
+  const marked = old.find((line) => BLOCK_ID.test(line));
   const bullet = lines[index] ?? "";
   if (marked !== undefined && !BLOCK_ID.test(bullet)) lines[index] = `${bullet.trimEnd()} ${BLOCK_ID.exec(marked)?.[0].trim() ?? ""}`;
-  lines.splice(range.first, range.count);
+  // The source line is not part of the explanation: it stays.
+  lines.splice(range.first, range.count, ...old.filter((line) => readSourceLine(line) !== null));
   return lines.join("\n");
 }

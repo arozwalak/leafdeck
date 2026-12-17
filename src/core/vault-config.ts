@@ -51,3 +51,15 @@ export function readVaultConfig(env: Env, probe: VaultProbe): string {
   }
   return path;
 }
+
+/**
+ * Finds the folder that holds the user's notes: the vault itself, when LEAFDECK_VAULT is set.
+ * Returns null when it is not set: then the app offers no notes.
+ * Throws ConfigError when the setting does not point to a folder.
+ */
+export function readNotesRoot(env: Env, probe: VaultProbe): string | null {
+  const value = readSetting(env, "LEAFDECK_VAULT");
+  if (value === undefined) return null;
+  const path = value === "~" || value.startsWith("~/") ? join(probe.home, value.slice(1)) : value;
+  return checked(path, "LEAFDECK_VAULT", probe);
+}

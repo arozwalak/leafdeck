@@ -10,6 +10,9 @@ import type { PrimingService } from "./priming-service.ts";
 import type { QuestionService } from "./question-service.ts";
 import type { LeafRow, VaultStore } from "../ports/vault-store.ts";
 import type { BatchService } from "./batch-service.ts";
+import type { ApplyItem, ApplyService } from "./apply-service.ts";
+import { ExtractionError, type ExtractionService } from "./extraction-service.ts";
+import { NoteError, type NoteSource } from "../ports/note-source.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
 /** What the server needs from the question service. */
@@ -20,6 +23,15 @@ export type PrimingDesk = Pick<PrimingService, "primingFor" | "explanationFor" |
 
 /** What the server needs from the batch service. */
 export type BatchDesk = Pick<BatchService, "build">;
+
+/** What the server needs from the note source. */
+export type NotesDesk = Pick<NoteSource, "listNotes">;
+
+/** What the server needs from the extraction service. */
+export type ExtractionDesk = Pick<ExtractionService, "extract" | "reject">;
+
+/** What the server needs from the apply service. */
+export type ApplyDesk = Pick<ApplyService, "apply">;
 
 export interface AppServerOptions {
   /** Directory with the static frontend files. */
@@ -44,6 +56,12 @@ export interface AppServerOptions {
   priming: PrimingDesk;
   /** Builds the batch a device studies offline. Injected at the composition root. */
   batch: BatchDesk;
+  /** Lists the notes of the vault. Absent when no vault folder is set: the notes paths answer 501. */
+  notes?: NotesDesk;
+  /** Turns a note into proposed leaves. Absent together with `notes`. */
+  extraction?: ExtractionDesk;
+  /** Writes the approved proposals into the trees. Absent together with `notes`. */
+  apply?: ApplyDesk;
   /** Which AI provider and model answer. Shown by GET /api/provider; only these two fields are served. */
   ai: { provider: ProviderKind; model: string };
 }
@@ -81,6 +99,21 @@ async function replyJson(res: ServerResponse, data: Promise<unknown>): Promise<v
 }
 
 const EDIT_STATUS = { invalid: 400, unknown: 404, conflict: 409 } as const;
+const NOTE_STATUS = { invalid: 400, unknown: 404 } as const;
+
+/** Runs a note job and answers with its result. A bad note is the caller's fault; a failed model is a bad gateway. */
+async function replyNote(res: ServerResponse, job: Promise<unknown>): Promise<void> {
+  await job.then(
+    (body) => {
+      res.writeHead(200, JSON_HEADERS);
+      res.end(JSON.stringify(body));
+    },
+    (error: unknown) => {
+      const status = error instanceof NoteError ? NOTE_STATUS[error.kind] : error instanceof ExtractionError ? 502 : 500;
+      replyError(res, status, error instanceof Error ? error.message : String(error));
+    },
+  );
+}
 
 /** Runs an edit and answers with its result. Edit errors keep their meaning as HTTP status. */
 async function replyEdit(res: ServerResponse, edit: Promise<unknown>): Promise<void> {
@@ -116,9 +149,9 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown> |
   }
 }
 
-/** A row without the fields that came with priming. */
+/** A row without the fields that came after the first release: explanation, priming tag and source. */
 function oldRowShape(row: LeafRow): LeafRow {
-  const { explanation: _explanation, primingTag: _primingTag, ...rest } = row;
+  const { explanation: _explanation, primingTag: _primingTag, source: _source, ...rest } = row;
   return rest;
 }
 
@@ -188,6 +221,35 @@ function readSyncEvents(body: Record<string, unknown> | null): SyncEntry[] | str
   return entries;
 }
 
+const MAX_APPLY_ITEMS = 100;
+const MAX_REJECT_IDS = 200;
+
+/** Reads the items of an apply request. Returns the reason as a string when the body is not right. */
+function readApplyItems(body: Record<string, unknown> | null): ApplyItem[] | string {
+  const list = body?.["items"];
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_APPLY_ITEMS) return `items must be a list of 1 to ${MAX_APPLY_ITEMS}`;
+  const items: ApplyItem[] = [];
+  for (const raw of list as unknown[]) {
+    const item = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
+    const treeId = item?.["treeId"];
+    const text = item?.["body"];
+    const parentId = item?.["parentId"] ?? null;
+    const branches = item?.["branches"] ?? [];
+    const explanation = item?.["explanation"] ?? "";
+    const replaceLeafId = item?.["replaceLeafId"] ?? null;
+    const proposalId = item?.["proposalId"] ?? null;
+    if (typeof treeId !== "string" || treeId === "") return "every item needs a treeId";
+    if (typeof text !== "string" || text === "") return "every item needs a body";
+    if (parentId !== null && typeof parentId !== "string") return "parentId must be a string or null";
+    if (!Array.isArray(branches) || !branches.every((name) => typeof name === "string")) return "branches must be a list of strings";
+    if (typeof explanation !== "string") return "explanation must be a string";
+    if (replaceLeafId !== null && typeof replaceLeafId !== "string") return "replaceLeafId must be a string or null";
+    if (proposalId !== null && typeof proposalId !== "string") return "proposalId must be a string or null";
+    items.push({ treeId, parentId, branches: branches as string[], body: text, explanation, replaceLeafId, proposalId });
+  }
+  return items;
+}
+
 /** Stamps ids before a read. A failed stamp is logged; the read goes on. */
 async function stamp(editor: TreeEditor, treeId: string): Promise<void> {
   await editor.stampIds(treeId).catch((error: unknown) => {
@@ -209,6 +271,72 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
   }
   if (method === "GET" && path === "/api/batch") {
     await replyJson(res, options.batch.build());
+    return true;
+  }
+  if (method === "GET" && path === "/api/notes") {
+    if (options.notes === undefined) {
+      replyError(res, 501, "notes are not set up: set LEAFDECK_VAULT");
+      return true;
+    }
+    const query = new URL(req.url ?? "/", "http://x").searchParams.get("q") ?? "";
+    await replyNote(res, options.notes.listNotes(query).then((notes) => ({ notes })));
+    return true;
+  }
+  if (method === "POST" && path === "/api/extract/reject") {
+    if (options.extraction === undefined) {
+      replyError(res, 501, "notes are not set up: set LEAFDECK_VAULT");
+      return true;
+    }
+    const body = await readJson(req);
+    const noteId = body?.["noteId"];
+    const ids = body?.["proposalIds"];
+    if (typeof noteId !== "string" || noteId === "") {
+      replyError(res, 400, "reject needs a noteId");
+      return true;
+    }
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_REJECT_IDS || !ids.every((id) => typeof id === "string" && id !== "")) {
+      replyError(res, 400, `proposalIds must be a list of 1 to ${MAX_REJECT_IDS} ids`);
+      return true;
+    }
+    await replyNote(res, options.extraction.reject(noteId, ids as string[]).then(() => ({ ok: true })));
+    return true;
+  }
+  if (method === "POST" && path === "/api/extract/apply") {
+    if (options.apply === undefined) {
+      replyError(res, 501, "notes are not set up: set LEAFDECK_VAULT");
+      return true;
+    }
+    const body = await readJson(req);
+    const noteId = body?.["noteId"];
+    const items = readApplyItems(body);
+    if (typeof noteId !== "string" || noteId === "") {
+      replyError(res, 400, "apply needs a noteId");
+      return true;
+    }
+    if (typeof items === "string") {
+      replyError(res, 400, items);
+      return true;
+    }
+    await replyNote(res, options.apply.apply(noteId, items).then((results) => ({ results })));
+    return true;
+  }
+  if (method === "POST" && path === "/api/extract") {
+    if (options.extraction === undefined) {
+      replyError(res, 501, "notes are not set up: set LEAFDECK_VAULT");
+      return true;
+    }
+    const noteId = (await readJson(req))?.["noteId"];
+    if (typeof noteId !== "string" || noteId === "") {
+      replyError(res, 400, "extract needs a noteId");
+      return true;
+    }
+    const extraction = options.extraction;
+    // Every bullet needs an id before the model may name it as a parent.
+    const job = options.store.listTrees().then(async (trees) => {
+      for (const info of trees) await stamp(options.editor, info.treeId);
+      return extraction.extract(noteId);
+    });
+    await replyNote(res, job);
     return true;
   }
   if (method === "GET" && path === "/api/backup") {

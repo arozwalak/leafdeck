@@ -40,3 +40,16 @@ export function classifyLines(lines: readonly string[]): OutlineLine[] {
     return { kind: RULE.test(line) ? "skip" : "content", width };
   });
 }
+
+/** The detail line that names the note a leaf came from: "From [[Note title]]". Study cards do not show it. */
+const SOURCE_LINE = /^\s*From \[\[([^[\]]+)\]\]\s*$/;
+
+/** The note title in a source line, or null when the line is something else. */
+export function readSourceLine(line: string): string | null {
+  return SOURCE_LINE.exec(line)?.[1]?.trim() ?? null;
+}
+
+/** The text of a source line for a note title. */
+export function sourceLineOf(title: string): string {
+  return `From [[${title}]]`;
+}

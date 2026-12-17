@@ -3,16 +3,20 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 
+import { FileNoteSource } from "./adapters/files/file-note-source.ts";
 import { FileVaultStore } from "./adapters/files/file-vault-store.ts";
 import { FileBackupStatus } from "./adapters/files/file-backup-status.ts";
 import { FileQuestionTypeSource } from "./adapters/files/file-question-type-source.ts";
 import { ClaudeProvider } from "./adapters/claude/claude-provider.ts";
 import { OllamaProvider } from "./adapters/ollama/ollama-provider.ts";
 import { SqlitePrimingStore } from "./adapters/sqlite/sqlite-priming-store.ts";
+import { SqliteSettledStore } from "./adapters/sqlite/sqlite-settled-store.ts";
 import { SqliteQuestionStore } from "./adapters/sqlite/sqlite-question-store.ts";
 import { AiPrimingWriter } from "./core/priming-writer.ts";
 import { readPrimingConfig } from "./core/priming-rules.ts";
 import { PrimingService } from "./core/priming-service.ts";
+import { ApplyService } from "./core/apply-service.ts";
+import { ExtractionService } from "./core/extraction-service.ts";
 import { QuestionService } from "./core/question-service.ts";
 import { SqliteReviewLog } from "./adapters/sqlite/sqlite-review-log.ts";
 import { FsrsScheduler } from "./adapters/fsrs/fsrs-scheduler.ts";
@@ -21,7 +25,7 @@ import { startAppServer } from "./core/app-server.ts";
 import { BatchService } from "./core/batch-service.ts";
 import { readProviderConfig, type ProviderConfig } from "./core/provider-config.ts";
 import type { Provider } from "./ports/provider.ts";
-import { readVaultConfig } from "./core/vault-config.ts";
+import { readNotesRoot, readVaultConfig } from "./core/vault-config.ts";
 import { stopOnConfigError } from "./stop-on-config-error.ts";
 
 /**
@@ -63,7 +67,27 @@ const priming = new PrimingService({
   config: readPrimingConfig(process.env),
 });
 const batch = new BatchService({ store, queue, editor: store, questions, priming });
-const server = startAppServer({ root: publicDir, port, host, store, queue, log, backup, editor: store, questions, priming, batch, ai: { provider: providerConfig.kind, model: providerConfig.model } });
+// Notes for extraction come from the vault folder. Without LEAFDECK_VAULT the notes paths stay off.
+const notesRoot = stopOnConfigError(() => readNotesRoot(process.env, { isDirectory, home: homedir() }));
+const notes = notesRoot === null ? undefined : new FileNoteSource({ root: notesRoot, skipFolders: [treesDir] });
+const settled = new SqliteSettledStore({ path: dbPath });
+const extraction = notes === undefined ? undefined : new ExtractionService({ notes, vault: store, provider, settled });
+const apply = notes === undefined ? undefined : new ApplyService({ notes, editor: store, explanations: store, settled });
+const server = startAppServer({
+  root: publicDir,
+  port,
+  host,
+  store,
+  queue,
+  log,
+  backup,
+  editor: store,
+  questions,
+  priming,
+  batch,
+  ai: { provider: providerConfig.kind, model: providerConfig.model },
+  ...(notes === undefined || extraction === undefined || apply === undefined ? {} : { notes, extraction, apply }),
+});
 
 server.ready.then(() => {
   console.log(`leafdeck on ${server.url} (trees: ${treesDir}, db: ${dbPath}, ai: ${providerConfig.kind} ${providerConfig.model})`);
@@ -77,13 +101,14 @@ function buildProvider(config: ProviderConfig): Provider {
 }
 
 /** The folder with the tree files. */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function findTreesDir(): string {
-  const isDirectory = (path: string): boolean => {
-    try {
-      return statSync(path).isDirectory();
-    } catch {
-      return false;
-    }
-  };
   return stopOnConfigError(() => readVaultConfig(process.env, { isDirectory, home: homedir() }));
 }

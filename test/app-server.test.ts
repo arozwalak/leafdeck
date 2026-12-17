@@ -1,3 +1,6 @@
+import { ExtractionError } from "../src/core/extraction-service.ts";
+import type { ApplyDesk, ExtractionDesk, NotesDesk } from "../src/core/app-server.ts";
+import { NoteError } from "../src/ports/note-source.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -24,7 +27,7 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
   const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay });
@@ -33,7 +36,7 @@ function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: Vault
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
   const batch = new BatchService({ store, queue, editor, questions, priming });
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" } }) };
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }) }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -706,10 +709,10 @@ test("GET /api/quiz asks for any shape; /api/question still asks for choice only
   ]);
 });
 
-test("GET /api/trees/:id keeps its original row shape: no explanation or priming tag, so an old page sees what it always saw", async () => {
+test("GET /api/trees/:id keeps its original row shape: no explanation, source or priming tag, so an old page sees what it always saw", async () => {
   const store = new MemoryVaultStore([
     { id: "ld-a", parentId: null, body: "JavaScript", primingTag: "off" },
-    { id: "ld-b", parentId: "ld-a", body: "const is fixed", yieldTag: "high", explanation: "A binding stays." },
+    { id: "ld-b", parentId: "ld-a", body: "const is fixed", yieldTag: "high", explanation: "A binding stays.", source: "JavaScript notes" },
   ]);
   await withTreeDir(async (root) => {
     const { server } = buildStack(root, { store });
@@ -825,3 +828,271 @@ test("POST /api/flag-priming passes the leaf and reason on and says whether text
     { treeId: "t1", leafId: "ld-new", reason: "" },
   ]);
 });
+
+/** Notes and extraction fakes: they record what the server asked. */
+function extractionParts(extract: ExtractionDesk["extract"] = async (noteId) => ({ noteId, title: "T", proposals: [], dropped: 0, hidden: 0, truncated: false })) {
+  const queries: string[] = [];
+  const extracted: string[] = [];
+  const rejected: Array<{ noteId: string; proposalIds: readonly string[] }> = [];
+  const notes: NotesDesk = {
+    async listNotes(query) {
+      queries.push(query ?? "");
+      return [{ noteId: "Projects/Decorators.md", title: "Decorators" }];
+    },
+  };
+  const extraction: ExtractionDesk = {
+    async extract(noteId) {
+      extracted.push(noteId);
+      return extract(noteId);
+    },
+    async reject(noteId, proposalIds) {
+      rejected.push({ noteId, proposalIds });
+    },
+  };
+  return { queries, extracted, rejected, notes, extraction };
+}
+
+test("GET /api/notes lists notes and passes the query on", async () => {
+  await withTreeDir(async (root) => {
+    const parts = extractionParts();
+    const { server } = buildStack(root, parts);
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/notes?q=dec", server.url));
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { notes: [{ noteId: "Projects/Decorators.md", title: "Decorators" }] });
+      assert.deepEqual(parts.queries, ["dec"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("the notes and extract paths answer 501 when notes are not set up", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/notes", server.url))).status, 501);
+      assert.equal((await postJson(server.url, "/api/extract", { noteId: "a.md" })).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract gives ids to every tree first, then returns the proposals", async () => {
+  await withTreeDir(async (root) => {
+    const order: string[] = [];
+    const editor: TreeEditor = { ...idleEditor(), stampIds: async (treeId) => (order.push(`stamp ${treeId}`), 0) };
+    const parts = extractionParts(async (noteId) => {
+      order.push("extract");
+      return { noteId, title: "Decorators", proposals: [], dropped: 2, hidden: 1, truncated: false };
+    });
+    const { server } = buildStack(root, { ...parts, editor });
+    try {
+      await server.ready;
+      const res = await postJson(server.url, "/api/extract", { noteId: "Projects/Decorators.md" });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { noteId: "Projects/Decorators.md", title: "Decorators", proposals: [], dropped: 2, hidden: 1, truncated: false });
+      assert.deepEqual(order, ["stamp t1", "extract"]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract without a note id answers 400 and asks no model", async () => {
+  await withTreeDir(async (root) => {
+    const parts = extractionParts();
+    const { server } = buildStack(root, parts);
+    try {
+      await server.ready;
+      for (const body of [{}, { noteId: "" }, { noteId: 5 }]) assert.equal((await postJson(server.url, "/api/extract", body)).status, 400);
+      assert.deepEqual(parts.extracted, []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract keeps the meaning of each failure: bad note 400, missing note 404, model 502, other 500", async () => {
+  await withTreeDir(async (root) => {
+    const failures: [Error, number][] = [
+      [new NoteError("invalid", "bad id"), 400],
+      [new NoteError("unknown", "no note"), 404],
+      [new ExtractionError("the model call failed: down"), 502],
+      [new Error("boom"), 500],
+    ];
+    for (const [error, status] of failures) {
+      const { server } = buildStack(root, extractionParts(async () => Promise.reject(error)));
+      try {
+        await server.ready;
+        const res = await postJson(server.url, "/api/extract", { noteId: "a.md" });
+        assert.equal(res.status, status);
+        assert.equal(((await res.json()) as { error: string }).error, error.message);
+      } finally {
+        server.close();
+      }
+    }
+  });
+});
+
+/** An apply fake that records the calls and gives each item an ok result. */
+function applyParts(run?: ApplyDesk["apply"]) {
+  const calls: Array<{ noteId: string; items: unknown }> = [];
+  const apply: ApplyDesk = {
+    async apply(noteId, items) {
+      calls.push({ noteId, items });
+      return run === undefined ? items.map((_, at) => ({ ok: true as const, leafId: `ld-${at}`, replaced: false })) : run(noteId, items);
+    },
+  };
+  return { calls, apply };
+}
+
+const APPLY_ITEM = { treeId: "t1", parentId: "ld-a", branches: ["Syntax"], body: "The at sign is sugar", explanation: "It means f = log(f).", replaceLeafId: null, proposalId: null };
+
+test("POST /api/extract/apply writes the items and returns one result each", async () => {
+  await withTreeDir(async (root) => {
+    const parts = applyParts();
+    const { server } = buildStack(root, { ...extractionParts(), ...parts });
+    try {
+      await server.ready;
+      const res = await postJson(server.url, "/api/extract/apply", { noteId: "Projects/Decorators.md", items: [APPLY_ITEM, { ...APPLY_ITEM, replaceLeafId: "ld-b" }] });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { results: [{ ok: true, leafId: "ld-0", replaced: false }, { ok: true, leafId: "ld-1", replaced: false }] });
+      assert.equal(parts.calls[0]?.noteId, "Projects/Decorators.md");
+      assert.deepEqual(parts.calls[0]?.items, [APPLY_ITEM, { ...APPLY_ITEM, replaceLeafId: "ld-b" }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/apply fills the optional fields: no parent, no branches, no explanation, no replace", async () => {
+  await withTreeDir(async (root) => {
+    const parts = applyParts();
+    const { server } = buildStack(root, { ...extractionParts(), ...parts });
+    try {
+      await server.ready;
+      await postJson(server.url, "/api/extract/apply", { noteId: "a.md", items: [{ treeId: "t1", body: "A fact" }] });
+      assert.deepEqual(parts.calls[0]?.items, [{ treeId: "t1", parentId: null, branches: [], body: "A fact", explanation: "", replaceLeafId: null, proposalId: null }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/apply refuses a bad body with 400 and writes nothing", async () => {
+  await withTreeDir(async (root) => {
+    const parts = applyParts();
+    const { server } = buildStack(root, { ...extractionParts(), ...parts });
+    try {
+      await server.ready;
+      const bad: unknown[] = [
+        {},
+        { noteId: "", items: [APPLY_ITEM] },
+        { noteId: "a.md" },
+        { noteId: "a.md", items: [] },
+        { noteId: "a.md", items: "x" },
+        { noteId: "a.md", items: Array.from({ length: 101 }, () => APPLY_ITEM) },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, body: undefined }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, treeId: "" }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, parentId: 5 }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, branches: "Syntax" }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, branches: [1] }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, explanation: 3 }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, replaceLeafId: 3 }] },
+        { noteId: "a.md", items: [{ ...APPLY_ITEM, proposalId: 3 }] },
+        { noteId: "a.md", items: ["x"] },
+      ];
+      for (const body of bad) assert.equal((await postJson(server.url, "/api/extract/apply", body)).status, 400, JSON.stringify(body));
+      assert.deepEqual(parts.calls, []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/apply keeps the meaning of a bad note: 404", async () => {
+  await withTreeDir(async (root) => {
+    const parts = applyParts(async () => Promise.reject(new NoteError("unknown", "no note")));
+    const { server } = buildStack(root, { ...extractionParts(), ...parts });
+    try {
+      await server.ready;
+      assert.equal((await postJson(server.url, "/api/extract/apply", { noteId: "a.md", items: [APPLY_ITEM] })).status, 404);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/apply answers 501 when notes are not set up", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await postJson(server.url, "/api/extract/apply", { noteId: "a.md", items: [APPLY_ITEM] })).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/apply passes the proposal id on", async () => {
+  await withTreeDir(async (root) => {
+    const parts = applyParts();
+    const { server } = buildStack(root, { ...extractionParts(), ...parts });
+    try {
+      await server.ready;
+      await postJson(server.url, "/api/extract/apply", { noteId: "a.md", items: [{ ...APPLY_ITEM, proposalId: "0123456789abcdef" }] });
+      assert.deepEqual(parts.calls[0]?.items, [{ ...APPLY_ITEM, proposalId: "0123456789abcdef" }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/reject records the proposal ids for the note", async () => {
+  await withTreeDir(async (root) => {
+    const parts = extractionParts();
+    const { server } = buildStack(root, parts);
+    try {
+      await server.ready;
+      const res = await postJson(server.url, "/api/extract/reject", { noteId: "a.md", proposalIds: ["p1", "p2"] });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true });
+      assert.deepEqual(parts.rejected, [{ noteId: "a.md", proposalIds: ["p1", "p2"] }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/reject refuses a bad body with 400 and records nothing", async () => {
+  await withTreeDir(async (root) => {
+    const parts = extractionParts();
+    const { server } = buildStack(root, parts);
+    try {
+      await server.ready;
+      const bad: unknown[] = [{}, { noteId: "", proposalIds: ["p"] }, { noteId: "a.md" }, { noteId: "a.md", proposalIds: [] }, { noteId: "a.md", proposalIds: "p" }, { noteId: "a.md", proposalIds: [""] }, { noteId: "a.md", proposalIds: [4] }, { noteId: "a.md", proposalIds: Array.from({ length: 201 }, (_, i) => `p${i}`) }];
+      for (const body of bad) assert.equal((await postJson(server.url, "/api/extract/reject", body)).status, 400, JSON.stringify(body));
+      assert.deepEqual(parts.rejected, []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/extract/reject answers 501 when notes are not set up", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await postJson(server.url, "/api/extract/reject", { noteId: "a.md", proposalIds: ["p"] })).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
