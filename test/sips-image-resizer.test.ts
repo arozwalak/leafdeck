@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,10 @@ import { SipsImageResizer } from "../src/adapters/sips/sips-image-resizer.ts";
 import { ImageResizeError } from "../src/ports/image-resizer.ts";
 
 const run = promisify(execFile);
+
+/** sips ships with macOS only. Where it is missing (a Linux CI runner), these tests are skipped. */
+const HAS_SIPS = existsSync("/usr/bin/sips");
+const onlyWithSips = { skip: HAS_SIPS ? false : "sips is not installed" };
 
 /** CRC of a PNG chunk. */
 function crc(buffer: Buffer): number {
@@ -68,39 +73,39 @@ async function jpeg(width: number, height: number): Promise<Buffer> {
   }
 }
 
-test("a wide png over the limit comes back as a png with its long side at the limit", async () => {
+test("a wide png over the limit comes back as a png with its long side at the limit", onlyWithSips, async () => {
   const out = await new SipsImageResizer().resize({ bytes: png(2400, 1200), mime: "image/png" }, 1200);
   assert.equal(out.mime, "image/png");
   assert.deepEqual(await sizeOf(out.bytes, ".png"), { width: 1200, height: 600 });
 });
 
-test("a tall picture is cut by its height", async () => {
+test("a tall picture is cut by its height", onlyWithSips, async () => {
   const out = await new SipsImageResizer().resize({ bytes: png(500, 2000), mime: "image/png" }, 1000);
   assert.deepEqual(await sizeOf(out.bytes, ".png"), { width: 250, height: 1000 });
 });
 
-test("a picture that is small enough comes back with the same bytes", async () => {
+test("a picture that is small enough comes back with the same bytes", onlyWithSips, async () => {
   const input = png(300, 200);
   const out = await new SipsImageResizer().resize({ bytes: input, mime: "image/png" }, 1200);
   assert.equal(out.mime, "image/png");
   assert.deepEqual(Buffer.from(out.bytes), input);
 });
 
-test("a jpeg over the limit stays a jpeg and shrinks", async () => {
+test("a jpeg over the limit stays a jpeg and shrinks", onlyWithSips, async () => {
   const out = await new SipsImageResizer().resize({ bytes: await jpeg(1800, 900), mime: "image/jpeg" }, 600);
   assert.equal(out.mime, "image/jpeg");
   assert.deepEqual(await sizeOf(out.bytes, ".jpg"), { width: 600, height: 300 });
 });
 
-test("bytes that are not a picture are unreadable", async () => {
+test("bytes that are not a picture are unreadable", onlyWithSips, async () => {
   await assert.rejects(new SipsImageResizer().resize({ bytes: Buffer.from("not a picture at all"), mime: "image/png" }, 1200), (error) => error instanceof ImageResizeError && error.kind === "unreadable");
 });
 
-test("a media type that the tool does not shrink is unreadable", async () => {
+test("a media type that the tool does not shrink is unreadable", onlyWithSips, async () => {
   await assert.rejects(new SipsImageResizer().resize({ bytes: png(10, 10), mime: "application/pdf" }, 1200), ImageResizeError);
 });
 
-test("the work folder holds nothing afterwards, after success and after failure", async () => {
+test("the work folder holds nothing afterwards, after success and after failure", onlyWithSips, async () => {
   const work = await mkdtemp(join(tmpdir(), "leafdeck-work-"));
   const resizer = new SipsImageResizer({ workDir: work });
   await resizer.resize({ bytes: png(2400, 1200), mime: "image/png" }, 1200);

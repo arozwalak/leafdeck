@@ -74,7 +74,7 @@ The app keeps a batch on the device: every leaf due in the next 14 days, plus th
 
 Put a picture under a leaf in Obsidian with a line like `![[closure-scope.png]]` (also `![[name.png|alt text]]`). Leafdeck finds the file by Obsidian's rule: the name can be anywhere in the vault, and a clash goes to the shortest path. It shows the pictures under the explanation after you reveal the answer, and on the "Before you answer" screen. Tap a picture to see it full screen. Needs `LEAFDECK_VAULT`.
 
-The server shrinks each picture to 1200 px on the long side with `sips`, which ships with macOS, and keeps the copy next to the database. SVG and GIF go out as they are. A picture that cannot show gives a grey line on the card with the reason: not found, not downloaded from iCloud yet, too large (over 20 MB), or not saved offline. The study session never stops for it. The app never changes or removes a picture line when it writes an explanation.
+The server shrinks each picture to 1200 px on the long side with `sips`, which ships with macOS, and keeps the copy next to the database. Without `sips` (Linux) a picture cannot be shrunk and shows the grey line "cannot be read" until another resizer is plugged into the `ImageResizer` port. SVG and GIF go out as they are. A picture that cannot show gives a grey line on the card with the reason: not found, not downloaded from iCloud yet, too large (over 20 MB), or not saved offline. The study session never stops for it. The app never changes or removes a picture line when it writes an explanation.
 
 For offline study the phone keeps the pictures of the batch, up to a limit that you pick on the tree list ("Offline pictures", 100 MB by default). Pictures past the limit show the grey line when you are offline.
 
