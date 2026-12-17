@@ -14,6 +14,9 @@ const BUILT_IN_OF_NAME: Readonly<Record<string, QuestionKind>> = {
   case: "case",
 };
 
+/** The tag names of the built-in types, as the user types them after /q_. The stored id "true-false" is not one of them. */
+export const BUILT_IN_TAG_NAMES: readonly string[] = Object.keys(BUILT_IN_OF_NAME);
+
 /** Every built-in type, the list that applies when no tag says otherwise. */
 const BUILT_IN_KINDS: readonly QuestionKind[] = ["recall", "true-false", "multiple-choice", "why", "case"];
 

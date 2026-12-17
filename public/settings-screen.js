@@ -31,10 +31,10 @@ async function fetchReport() {
 /**
  * Draws the settings screen into `host`.
  * @param {HTMLElement} host
- * @param {{ onBack: () => void, storage: Storage, deviceRows: () => HTMLElement[] }} options
+ * @param {{ onBack: () => void, onOpenTypes: () => void, storage: Storage, deviceRows: () => HTMLElement[] }} options
  *   `deviceRows` builds the picture limit row. App.js owns the picture state, so it builds the row.
  */
-export function showSettings(host, { onBack, storage, deviceRows }) {
+export function showSettings(host, { onBack, onOpenTypes, storage, deviceRows }) {
   const page = el("div", "page settings");
   host.replaceChildren(page);
 
@@ -131,10 +131,16 @@ export function showSettings(host, { onBack, storage, deviceRows }) {
       study.append(saveButton, status);
     }
 
+    const types = el("section", "settings-section");
+    const open = /** @type {HTMLButtonElement} */ (el("button", "setting-link", "Question types ›"));
+    open.type = "button";
+    open.onclick = onOpenTypes;
+    types.append(open);
+
     const device = el("section", "settings-section");
     device.append(el("h2", "", "This device"));
     device.append(...deviceRows());
-    body.replaceChildren(study, device);
+    body.replaceChildren(study, types, device);
     paint();
   };
 

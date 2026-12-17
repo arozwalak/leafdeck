@@ -91,3 +91,74 @@ test("a real missing file is not an error", async () => {
   assert.deepEqual(await source.load(), []);
   assert.deepEqual(warnings, []);
 });
+
+test("report: a good note gives its types, no problems, and says the note exists", async () => {
+  const { source } = build(note("Patient case"));
+  const report = await source.report();
+  assert.deepEqual(report.types.map((t) => t.name), ["patient-case"]);
+  assert.deepEqual(report.problems, []);
+  assert.equal(report.noteFound, true);
+});
+
+test("report: a skipped section comes back as a problem, and the good sections still count", async () => {
+  const { source } = build(`${note("Fine")}\n## Why\n- shape: reveal\n- stage: new\n\nAsk.\n\n## Broken\n- shape: round\n- stage: new\n\nAsk.\n`);
+  const report = await source.report();
+  assert.deepEqual(report.types.map((t) => t.name), ["fine"]);
+  assert.equal(report.problems.length, 2);
+  assert.ok(report.problems[0]?.includes("built-in"));
+  assert.ok(report.problems[1]?.includes("shape must be reveal or choice"));
+  assert.equal(report.noteFound, true);
+});
+
+test("report: a missing note is not a problem, and it says the note is not there", async () => {
+  const { state, source } = build(note("A"));
+  state.mode = "missing";
+  assert.deepEqual(await source.report(), { types: [], problems: [], noteFound: false });
+});
+
+test("report: a note that was read and then deleted reports not found, with no types", async () => {
+  const { state, source } = build(note("A"));
+  await source.report();
+  state.mode = "missing";
+  assert.deepEqual(await source.report(), { types: [], problems: [], noteFound: false });
+});
+
+test("report: a note that breaks after a good read shows the last good types and one problem line", async () => {
+  const { state, source } = build(note("Kept"));
+  await source.report();
+  state.mode = "broken";
+  state.mtimeMs = 2;
+  const report = await source.report();
+  assert.deepEqual(report.types.map((t) => t.name), ["kept"]);
+  assert.deepEqual(report.problems, ["The note could not be read; showing the last good copy."]);
+  assert.equal(report.noteFound, true);
+});
+
+test("report: a note that is unreadable from the start gives no types and says so", async () => {
+  const { state, source } = build(note("A"));
+  state.mode = "broken";
+  assert.deepEqual(await source.report(), { types: [], problems: ["The note could not be read."], noteFound: true });
+});
+
+test("report: once the note can be read again the unreadable line is gone", async () => {
+  const { state, source } = build(note("Kept"));
+  await source.report();
+  state.mode = "broken";
+  state.mtimeMs = 2;
+  await source.report();
+  state.mode = "ok";
+  state.mtimeMs = 3;
+  state.text = note("Fixed");
+  const report = await source.report();
+  assert.deepEqual(report.types.map((t) => t.name), ["fixed"]);
+  assert.deepEqual(report.problems, []);
+});
+
+test("report and load share one parse: one read, and the problems are warned once", async () => {
+  const { state, source, warnings } = build(`${note("Fine")}\n## Why\n- shape: reveal\n- stage: new\n\nAsk.\n`);
+  await source.report();
+  await source.load();
+  await source.report();
+  assert.equal(state.reads, 1);
+  assert.equal(warnings.length, 1);
+});

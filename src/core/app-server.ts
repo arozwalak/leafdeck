@@ -16,6 +16,7 @@ import { NoteError, type NoteSource } from "../ports/note-source.ts";
 import { PictureError, type PictureFailure } from "../ports/picture-source.ts";
 import type { PictureCatalog } from "./picture-catalog.ts";
 import type { PictureService } from "./picture-service.ts";
+import type { QuestionTypesService } from "./question-types-service.ts";
 import type { SettingsService } from "./settings-service.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
@@ -30,6 +31,9 @@ export type BatchDesk = Pick<BatchService, "build">;
 
 /** What the server needs from the picture service. */
 export type PictureDesk = Pick<PictureService, "get">;
+
+/** What the server needs from the question types service. */
+export type QuestionTypesDesk = Pick<QuestionTypesService, "read">;
 
 /** What the server needs from the settings service. */
 export type SettingsDesk = Pick<SettingsService, "read" | "save">;
@@ -70,6 +74,8 @@ export interface AppServerOptions {
   pictures?: PictureDesk;
   /** Lists the pictures of a leaf for the primer. Absent: no leaf has pictures. */
   catalog?: Pick<PictureCatalog, "picturesFor">;
+  /** Shows the custom question types the app understood. Absent: the question types path answers 501. */
+  questionTypes?: QuestionTypesDesk;
   /** Shows and saves the study settings. Absent: the settings paths answer 501. */
   settings?: SettingsDesk;
   /** Lists the notes of the vault. Absent when no vault folder is set: the notes paths answer 501. */
@@ -391,6 +397,14 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
       return extraction.extract(noteId);
     });
     await replyNote(res, job);
+    return true;
+  }
+  if (method === "GET" && path === "/api/question-types") {
+    if (options.questionTypes === undefined) {
+      replyError(res, 501, "question types are not set up");
+      return true;
+    }
+    await replyJson(res, options.questionTypes.read());
     return true;
   }
   if (path === "/api/settings" && (method === "GET" || method === "PUT")) {

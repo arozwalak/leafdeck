@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { allowedKinds, pickKind, shapeOf, unknownNames } from "../src/core/question-tags.ts";
+import { BUILT_IN_TAG_NAMES, RESERVED_NAMES, allowedKinds, pickKind, shapeOf, unknownNames } from "../src/core/question-tags.ts";
 import type { CustomType } from "../src/ports/question-types.ts";
 import type { LeafRow, QuestionTag } from "../src/ports/vault-store.ts";
 
@@ -83,4 +83,13 @@ test("pickKind: a custom type sits in its stage's pool after the built-ins", () 
   assert.deepEqual([0.1, 0.9].map((n) => pickKind("solid", allowed, () => n, customs)), ["case", "c2"]);
   // Only a custom type allowed, wrong stage: the nearest stage that has one.
   assert.equal(pickKind("new", ["c2"], () => 0.5, customs), "c2");
+});
+
+test("BUILT_IN_TAG_NAMES lists the five names a /q_ tag accepts, without the stored alias", () => {
+  assert.deepEqual([...BUILT_IN_TAG_NAMES], ["recall", "true-or-false", "multiple-choice", "why", "case"]);
+  assert.ok(!BUILT_IN_TAG_NAMES.includes("true-false"));
+});
+
+test("every built-in tag name is reserved, so a custom type cannot take it", () => {
+  for (const name of BUILT_IN_TAG_NAMES) assert.ok(RESERVED_NAMES.includes(name), name);
 });

@@ -119,3 +119,13 @@ button.extract{display:block;margin:16px 0 0;border:1px solid #161614;background
 button.save{display:block;margin:8px 0 0;border:1px solid #161614;background:none;color:inherit;font:inherit;padding:10px 18px;min-height:44px;cursor:pointer}
 button.save:disabled{opacity:.4;cursor:default}
 .settings-status{margin:8px 0 0;color:#6d6a61;min-height:1.4em}
+.setting-link{display:block;width:100%;border:1px solid #a9a69c;background:none;color:inherit;font:inherit;text-align:left;padding:10px 12px;min-height:44px;cursor:pointer}
+.types-body{flex:1}
+.types-built-in{margin:12px 0 4px;color:#6d6a61}
+.types-summary{margin:0 0 12px}
+.type-card{border:1px solid #a9a69c;padding:10px 12px;margin:0 0 12px}
+.types-list.offline{opacity:.55}
+.type-tag{margin:0;font-weight:bold}
+.type-card .hint{margin:2px 0 8px}
+.type-instruction{margin:0;white-space:pre-wrap}
+.types-hint{margin:12px 0 0}

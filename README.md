@@ -35,9 +35,10 @@ If a setting is missing or wrong, the app stops with a message that says what to
 
 ### The settings screen
 
-The gear in the header of the tree list opens the settings screen. It has two sections.
+The gear in the header of the tree list opens the settings screen. It has these parts.
 
 - **Study** (kept on the server, needs a connection): new leaves a day, the three retention numbers, the longest wait, and the priming switch and its days. A row shows the value, the default, and a Reset link for a value you changed. Save applies the whole section at once, and the next queue call uses it: no restart. Low retention must not be above medium, and medium must not be above high. A saved retention or longest-wait change moves due dates of reviewed leaves at once, because Leafdeck works out every date from your whole grade history.
+- **Question types** (a row that opens a read-only screen): the custom types the app understood from your types note, the built-in names, and each skipped section with its reason. See [deploy/README.md](deploy/README.md#custom-question-types).
 - **This device** (kept on the phone, works offline): the limit for offline pictures. The tiles or list view of the tree list has its own button in the header.
 
 For each study setting the value comes from three places, in this order: what you saved in the app, then the environment variable (`LEAFDECK_NEW_PER_DAY`, `LEAFDECK_RETENTION_*`, `LEAFDECK_MAX_INTERVAL_DAYS`, `LEAFDECK_PRIMING`, `LEAFDECK_PRIMING_DAYS`), then the built-in default. Reset removes the saved value, so the environment value or the default applies again. Saved values live in the review log database, so the backup covers them. Everything else in the table (paths, port, host, database, AI provider, model, key) stays environment-only, so a wrong value cannot lock you out of the app.

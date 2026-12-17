@@ -17,6 +17,7 @@ import { SqliteSettingsStore } from "./adapters/sqlite/sqlite-settings-store.ts"
 import { SqliteSettledStore } from "./adapters/sqlite/sqlite-settled-store.ts";
 import { SqliteQuestionStore } from "./adapters/sqlite/sqlite-question-store.ts";
 import { AiPrimingWriter } from "./core/priming-writer.ts";
+import { QuestionTypesService } from "./core/question-types-service.ts";
 import { SettingsService } from "./core/settings-service.ts";
 import { StoredSettingsSource } from "./core/settings-source.ts";
 import { envOverrides } from "./core/study-settings.ts";
@@ -102,6 +103,7 @@ const server = startAppServer({
   ai: { provider: providerConfig.kind, model: providerConfig.model },
   catalog,
   settings: new SettingsService({ store: settingsStore, source: settings }),
+  questionTypes: new QuestionTypesService({ reader: types }),
   ...(pictures === undefined ? {} : { pictures }),
   ...(notes === undefined || extraction === undefined || apply === undefined ? {} : { notes, extraction, apply }),
 });

@@ -1,5 +1,5 @@
 import { ExtractionError } from "../src/core/extraction-service.ts";
-import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk, SettingsDesk } from "../src/core/app-server.ts";
+import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk, QuestionTypesDesk, SettingsDesk } from "../src/core/app-server.ts";
 import { PictureCatalog } from "../src/core/picture-catalog.ts";
 import { PictureError } from "../src/ports/picture-source.ts";
 import { NoteError } from "../src/ports/note-source.ts";
@@ -16,6 +16,7 @@ import { MemoryVaultStore } from "../src/adapters/memory/memory-vault-store.ts";
 import { FsrsScheduler } from "../src/adapters/fsrs/fsrs-scheduler.ts";
 import { fixedSettings, StoredSettingsSource, type SettingsView } from "../src/core/settings-source.ts";
 import { SettingsService } from "../src/core/settings-service.ts";
+import type { TypesScreen } from "../src/core/question-types-service.ts";
 import { MemorySettingsStore } from "../src/adapters/memory/memory-settings-store.ts";
 import { ReviewQueue } from "../src/core/review-queue.ts";
 import { MemoryBackupStatus } from "../src/adapters/memory/memory-backup-status.ts";
@@ -32,7 +33,7 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog; settings?: SettingsDesk; queueSettings?: SettingsView<"newPerDay" | "retention"> }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog; settings?: SettingsDesk; questionTypes?: QuestionTypesDesk; queueSettings?: SettingsView<"newPerDay" | "retention"> }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
   const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.queueSettings ?? fixedSettings(parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay }));
@@ -41,7 +42,7 @@ function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: Vault
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
   const batch = new BatchService({ store, queue, editor, questions, priming, ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) });
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }), ...(parts?.settings === undefined ? {} : { settings: parts.settings }) }) };
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }), ...(parts?.settings === undefined ? {} : { settings: parts.settings }), ...(parts?.questionTypes === undefined ? {} : { questionTypes: parts.questionTypes }) }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -1309,6 +1310,65 @@ test("a saved new-leaves-a-day number changes the very next queue answer", async
       assert.equal(await count(), 2);
       assert.equal((await putJson(server.url, "/api/settings", { newPerDay: null })).status, 200);
       assert.equal(await count(), 5);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+const TYPES_ANSWER: TypesScreen = {
+  builtIn: ["recall", "true-or-false", "multiple-choice", "why", "case"],
+  types: [{ name: "patient-case", shape: "reveal", stage: "solid", default: false, instruction: "Write a vignette." }],
+  problems: ['"Broken": shape must be reveal or choice'],
+  noteFound: true,
+};
+
+test("GET /api/question-types answers the types, the problems and the built-in names", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { questionTypes: { read: async () => TYPES_ANSWER } });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/question-types", server.url));
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), TYPES_ANSWER);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/question-types answers 501 when no types source is set up", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root);
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/question-types", server.url))).status, 501);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("GET /api/question-types with a missing note answers noteFound false", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { questionTypes: { read: async () => ({ builtIn: [], types: [], problems: [], noteFound: false }) } });
+    try {
+      await server.ready;
+      const body = (await (await fetch(new URL("/api/question-types", server.url))).json()) as { noteFound: boolean; types: unknown[] };
+      assert.equal(body.noteFound, false);
+      assert.deepEqual(body.types, []);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("the question types path is read-only: a PUT is not an endpoint", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { questionTypes: { read: async () => TYPES_ANSWER } });
+    try {
+      await server.ready;
+      assert.equal((await fetch(new URL("/api/question-types", server.url), { method: "PUT", body: "{}" })).status, 404);
     } finally {
       server.close();
     }

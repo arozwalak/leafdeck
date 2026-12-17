@@ -13,6 +13,7 @@ import { offlineCards } from "./offline-session.js";
 import { batchAgeMs, batchStore, localOutboxStorage, settledStore } from "./offline-store.js";
 import { decideUpdate, healApp, readServerBuild } from "./app-update.js";
 import { notesAvailable, showExtract } from "./extract-screen.js";
+import { showQuestionTypes } from "./question-types-screen.js";
 import { showSettings } from "./settings-screen.js";
 import { capRow, pictureList } from "./picture-dom.js";
 import { PICTURE_CACHE, pictureUsage, syncPictures } from "./picture-store.js";
@@ -38,7 +39,7 @@ const primers = new Map();
 /** The leaf whose priming flag form is open, or null. */
 let primerFlagging = null;
 /** Shown on the tree list, so a stale copy of the page on a phone is easy to spot. */
-const BUILD = "19";
+const BUILD = "20";
 /** Fresh leaves that the daily limit holds back, from the last queue load. */
 let waitingNew = 0;
 /** The leaf whose flag form is open, or null. */
@@ -207,6 +208,9 @@ function openSettings() {
   treesNav.replaceChildren();
   showSettings(outline, {
     onBack: () => void showTreeList(),
+    onOpenTypes: () => {
+      if (outline instanceof HTMLElement) showQuestionTypes(outline, { onBack: () => openSettings(), storage: localStorage });
+    },
     storage: localStorage,
     // The picture limit row needs the picture state of this file. After a change the pictures sync again.
     deviceRows: () => [
