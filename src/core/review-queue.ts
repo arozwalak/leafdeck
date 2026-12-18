@@ -1,6 +1,7 @@
 import type { ReviewLog } from "../ports/review-log.ts";
 import { effectiveHistory } from "./leaf-history.ts";
-import { retentionFor, type Difficulty, type YieldName } from "./retention-rules.ts";
+import type { DatedLeaf } from "./retention-preview.ts";
+import { retentionFor, type Difficulty, type RetentionSettings, type YieldName } from "./retention-rules.ts";
 import { fixedSettings, type SettingsView } from "./settings-source.ts";
 import type { Scheduler } from "../ports/scheduler.ts";
 import type { LeafRow, VaultStore } from "../ports/vault-store.ts";
@@ -138,6 +139,33 @@ export class ReviewQueue {
       reason,
     }));
     return { leaves, waitingNew: Math.max(0, ranked.length - freshLeft) };
+  }
+
+  /**
+   * The due date of every reviewed leaf in every tree, worked out with the given retention settings.
+   * Read-only. New leaves and branches have no date. It does not use the saved settings.
+   */
+  async allDueDates(retention: RetentionSettings): Promise<DatedLeaf[]> {
+    const [trees, events] = await Promise.all([this.store.listTrees(), this.log.readAll()]);
+    const historyByLeaf = effectiveHistory(events);
+    const dates: DatedLeaf[] = [];
+    for (const info of trees) {
+      const tree = await this.store.readTree(info.treeId);
+      const byId = new Map<string, LeafRow>();
+      for (const row of tree.leaves) {
+        if (row.id !== null) byId.set(row.id, row);
+      }
+      const parentIds = new Set(tree.leaves.map((row) => row.parentId).filter((id) => id !== null));
+      for (const leaf of tree.leaves) {
+        if (leaf.id === null || parentIds.has(leaf.id)) continue;
+        const history = historyByLeaf.get(leaf.id) ?? [];
+        if (history.length === 0) continue;
+        const target = retentionFor({ yield: this.yieldNameOf(leaf, byId), difficulty: this.effectiveDifficulty(leaf, byId) }, retention);
+        const verdict = await this.scheduler.nextDue({ leafId: leaf.id, history, retention: target, maxIntervalDays: retention.maxIntervalDays });
+        dates.push({ treeId: info.treeId, leafId: leaf.id, dueAt: verdict.dueAt });
+      }
+    }
+    return dates;
   }
 
   private candidate(leafId: string, leaf: LeafRow, fileIndex: number, byId: Map<string, LeafRow>, reason: "new" | "due", stability: number): Candidate {

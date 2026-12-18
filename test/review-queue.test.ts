@@ -381,3 +381,72 @@ test("live: a saved new-leaves-a-day number changes how many fresh leaves the ne
   await settings.apply({ set: { newPerDay: 4 }, remove: [] });
   assert.equal((await queue.due({ treeId: "t1", now: NOW })).length, 4);
 });
+
+/** A store of several trees, to test what reads all of them. */
+class ManyTreesStore implements VaultStore {
+  private readonly trees: Readonly<Record<string, readonly LeafRow[]>>;
+  constructor(trees: Readonly<Record<string, readonly LeafRow[]>>) {
+    this.trees = trees;
+  }
+  async listTrees() {
+    return Object.keys(this.trees).map((treeId) => ({ treeId, name: treeId }));
+  }
+  async readTree(treeId: string) {
+    const leaves = this.trees[treeId];
+    if (leaves === undefined) throw new Error(`unknown tree: ${treeId}`);
+    return { treeId, name: treeId, leaves };
+  }
+}
+
+/** A scheduler that records the retention it gets and puts the due date that many days out. */
+class RetentionEcho implements Scheduler {
+  readonly seen: number[] = [];
+  async nextDue(input: LeafHistory): Promise<ScheduleResult> {
+    this.seen.push(input.retention);
+    const dueAt = new Date(Date.parse("2026-12-01T10:00:00Z") + input.retention * 100 * 86_400_000).toISOString();
+    return { leafId: input.leafId, dueAt, stability: 5 };
+  }
+}
+
+const SETTINGS_90 = { low: 0.85, medium: 0.9, high: 0.93, maxIntervalDays: 365 };
+
+test("allDueDates gives the due date of every reviewed leaf in every tree and skips new leaves and branches", async () => {
+  const log = new MemoryReviewLog();
+  await log.append([
+    { treeId: "t1", leafId: "ld-a", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+    { treeId: "t2", leafId: "ld-b", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+    { treeId: "t1", leafId: "ld-branch", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+  ]);
+  const store = new ManyTreesStore({
+    t1: [row("ld-branch", null, "Branch"), row("ld-a", "ld-branch", "Leaf A"), row("ld-new", null, "Fresh")],
+    t2: [row("ld-b", null, "Leaf B")],
+  });
+  const queue = new ReviewQueue(store, log, new FsrsScheduler());
+  const dates = await queue.allDueDates(SETTINGS_90);
+  assert.deepEqual(dates.map((d) => `${d.treeId}/${d.leafId}`).sort(), ["t1/ld-a", "t2/ld-b"]);
+  assert.ok(dates.every((d) => !Number.isNaN(Date.parse(d.dueAt))));
+});
+
+test("allDueDates uses the yield and difficulty rule with the settings it is given, not the saved ones", async () => {
+  const log = new MemoryReviewLog();
+  await log.append([
+    { treeId: "t1", leafId: "ld-hi", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+    { treeId: "t1", leafId: "ld-lo", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" },
+  ]);
+  const store = new ManyTreesStore({ t1: [row("ld-hi", null, "Hi", { yieldTag: "high" }), row("ld-lo", null, "Lo", { yieldTag: "low" })] });
+  const scheduler = new RetentionEcho();
+  const queue = new ReviewQueue(store, log, scheduler, fixedSettings({ retention: { low: 0.7, medium: 0.7, high: 0.7, maxIntervalDays: 10 } }));
+  await queue.allDueDates(SETTINGS_90);
+  assert.deepEqual(scheduler.seen.sort(), [0.85, 0.93]);
+});
+
+test("allDueDates ignores a reset leaf and changes nothing: plan still answers as before", async () => {
+  const log = new MemoryReviewLog();
+  await log.append([{ treeId: "t1", leafId: "ld-a", grade: "good", reviewedAt: "2026-12-01T10:00:00Z" }]);
+  await log.append([{ treeId: "t1", leafId: "ld-a", marker: "reset", reviewedAt: "2026-12-02T10:00:00Z" }]);
+  const store = new ManyTreesStore({ t1: [row("ld-a", null, "A")] });
+  const queue = new ReviewQueue(store, log, new FsrsScheduler());
+  assert.deepEqual(await queue.allDueDates(SETTINGS_90), []);
+  assert.deepEqual((await queue.due({ treeId: "t1", now: NOW })).map((l) => l.reason), ["new"]);
+});
+

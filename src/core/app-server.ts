@@ -17,6 +17,7 @@ import { PictureError, type PictureFailure } from "../ports/picture-source.ts";
 import type { PictureCatalog } from "./picture-catalog.ts";
 import type { PictureService } from "./picture-service.ts";
 import type { QuestionTypesService } from "./question-types-service.ts";
+import type { RetentionPreviewService } from "./retention-preview-service.ts";
 import type { SettingsService } from "./settings-service.ts";
 import { startStaticServer, type StaticServer } from "./static-server.ts";
 
@@ -34,6 +35,9 @@ export type PictureDesk = Pick<PictureService, "get">;
 
 /** What the server needs from the question types service. */
 export type QuestionTypesDesk = Pick<QuestionTypesService, "read">;
+
+/** What the server needs from the retention preview service. */
+export type SettingsPreviewDesk = Pick<RetentionPreviewService, "preview">;
 
 /** What the server needs from the settings service. */
 export type SettingsDesk = Pick<SettingsService, "read" | "save">;
@@ -76,6 +80,8 @@ export interface AppServerOptions {
   catalog?: Pick<PictureCatalog, "picturesFor">;
   /** Shows the custom question types the app understood. Absent: the question types path answers 501. */
   questionTypes?: QuestionTypesDesk;
+  /** Shows how a settings change would move the due dates. Absent: the preview path answers 501. */
+  settingsPreview?: SettingsPreviewDesk;
   /** Shows and saves the study settings. Absent: the settings paths answer 501. */
   settings?: SettingsDesk;
   /** Lists the notes of the vault. Absent when no vault folder is set: the notes paths answer 501. */
@@ -405,6 +411,29 @@ async function routeApi(options: AppServerOptions, req: IncomingMessage, res: Se
       return true;
     }
     await replyJson(res, options.questionTypes.read());
+    return true;
+  }
+  if (method === "POST" && path === "/api/settings/preview") {
+    if (options.settingsPreview === undefined) {
+      replyError(res, 501, "settings preview is not set up");
+      return true;
+    }
+    try {
+      const body = await readJson(req);
+      if (body === null || Array.isArray(body)) {
+        replyError(res, 400, "the body must be a JSON object");
+        return true;
+      }
+      const outcome = await options.settingsPreview.preview(body);
+      if (outcome.ok) {
+        await replyJson(res, Promise.resolve(outcome.preview));
+      } else {
+        res.writeHead(400, JSON_HEADERS);
+        res.end(JSON.stringify({ error: "settings not previewed", errors: outcome.errors }));
+      }
+    } catch (error) {
+      replyError(res, 500, error instanceof Error ? error.message : "settings preview failed");
+    }
     return true;
   }
   if (path === "/api/settings" && (method === "GET" || method === "PUT")) {

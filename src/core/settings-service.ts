@@ -45,17 +45,27 @@ export class SettingsService {
 
   /** Saves the keys of the change and resets the keys that are null. One bad field rejects all of it. */
   async save(change: Readonly<Record<string, unknown>>): Promise<SaveOutcome> {
-    const checked = validateChange(change);
-    if (!checked.ok) return { ok: false, errors: checked.errors };
-    const touchesRetention = [...Object.keys(checked.set), ...checked.reset].some((key) => key.startsWith("retention"));
-    if (touchesRetention) {
-      // Judge the numbers as they would be after the save, not the change alone.
-      const next: Record<string, unknown> = { ...(await this.store.readAll()), ...checked.set };
-      for (const key of checked.reset) delete next[key];
-      const errors = orderErrors(this.source.resolvedWith(next).values);
-      if (Object.keys(errors).length > 0) return { ok: false, errors };
-    }
-    await this.store.apply({ set: checked.set as Record<string, number | boolean>, remove: checked.reset });
+    const checked = await checkChange(this.store, this.source, change);
+    if (!checked.ok) return checked;
+    await this.store.apply({ set: checked.set, remove: checked.reset });
     return { ok: true, report: await this.read() };
   }
+}
+
+/** A change that passed every check, with the saved settings as they would be after it. */
+export type CheckedChange = { ok: true; set: Record<string, number | boolean>; reset: string[]; next: Record<string, unknown> } | { ok: false; errors: Record<string, string> };
+
+/** Checks a change as a save would: the limits of each field, and the order of the retention numbers. Writes nothing. */
+export async function checkChange(store: Pick<SettingsStore, "readAll">, source: Pick<StoredSettingsSource, "resolvedWith">, change: Readonly<Record<string, unknown>>): Promise<CheckedChange> {
+  const checked = validateChange(change);
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  // Judge the numbers as they would be after the save, not the change alone.
+  const next: Record<string, unknown> = { ...(await store.readAll()), ...checked.set };
+  for (const key of checked.reset) delete next[key];
+  const touchesRetention = [...Object.keys(checked.set), ...checked.reset].some((key) => key.startsWith("retention"));
+  if (touchesRetention) {
+    const errors = orderErrors(source.resolvedWith(next).values);
+    if (Object.keys(errors).length > 0) return { ok: false, errors };
+  }
+  return { ok: true, set: checked.set as Record<string, number | boolean>, reset: checked.reset, next };
 }

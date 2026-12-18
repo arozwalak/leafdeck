@@ -38,6 +38,7 @@ If a setting is missing or wrong, the app stops with a message that says what to
 The gear in the header of the tree list opens the settings screen. It has these parts.
 
 - **Study** (kept on the server, needs a connection): new leaves a day, the three retention numbers, the longest wait, and the priming switch and its days. A row shows the value, the default, and a Reset link for a value you changed. Save applies the whole section at once, and the next queue call uses it: no restart. Low retention must not be above medium, and medium must not be above high. A saved retention or longest-wait change moves due dates of reviewed leaves at once, because Leafdeck works out every date from your whole grade history.
+- A line under the retention note shows, while you type a retention number or the longest wait, how many reviewed leaves would come back sooner or later and how many more or fewer are due now. It saves nothing (`POST /api/settings/preview`).
 - **Question types** (a row that opens a read-only screen): the custom types the app understood from your types note, the built-in names, and each skipped section with its reason. See [deploy/README.md](deploy/README.md#custom-question-types).
 - **This device** (kept on the phone, works offline): the limit for offline pictures. The tiles or list view of the tree list has its own button in the header.
 

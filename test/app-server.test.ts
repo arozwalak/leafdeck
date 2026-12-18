@@ -1,5 +1,5 @@
 import { ExtractionError } from "../src/core/extraction-service.ts";
-import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk, QuestionTypesDesk, SettingsDesk } from "../src/core/app-server.ts";
+import type { ApplyDesk, ExtractionDesk, NotesDesk, PictureDesk, QuestionTypesDesk, SettingsDesk, SettingsPreviewDesk } from "../src/core/app-server.ts";
 import { PictureCatalog } from "../src/core/picture-catalog.ts";
 import { PictureError } from "../src/ports/picture-source.ts";
 import { NoteError } from "../src/ports/note-source.ts";
@@ -33,7 +33,7 @@ function twoRowStore(): VaultStore {
 }
 
 /** Builds the full wiring around one temp content root. */
-function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog; settings?: SettingsDesk; questionTypes?: QuestionTypesDesk; queueSettings?: SettingsView<"newPerDay" | "retention"> }) {
+function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: VaultStore; backup?: MemoryBackupStatus; editor?: TreeEditor; questions?: QuestionDesk; priming?: PrimingDesk; ai?: { provider: "ollama" | "claude"; model: string }; scheduler?: Scheduler; newPerDay?: number; notes?: NotesDesk; extraction?: ExtractionDesk; apply?: ApplyDesk; pictures?: PictureDesk; catalog?: PictureCatalog; settings?: SettingsDesk; questionTypes?: QuestionTypesDesk; settingsPreview?: SettingsPreviewDesk; queueSettings?: SettingsView<"newPerDay" | "retention"> }) {
   const log = parts?.log ?? new MemoryReviewLog();
   const store = parts?.store ?? twoRowStore();
   const queue = new ReviewQueue(store, log, parts?.scheduler ?? new FsrsScheduler(), parts?.queueSettings ?? fixedSettings(parts?.newPerDay === undefined ? {} : { newPerDay: parts.newPerDay }));
@@ -42,7 +42,7 @@ function buildStack(root: string, parts?: { log?: MemoryReviewLog; store?: Vault
   const questions = parts?.questions ?? { questionFor: async () => null, used: async () => undefined, flag: async () => true };
   const priming = parts?.priming ?? { primingFor: async () => null, explanationFor: async () => null, shown: async () => undefined, flag: async () => false };
   const batch = new BatchService({ store, queue, editor, questions, priming, ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }) });
-  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }), ...(parts?.settings === undefined ? {} : { settings: parts.settings }), ...(parts?.questionTypes === undefined ? {} : { questionTypes: parts.questionTypes }) }) };
+  return { log, server: startAppServer({ root, port: 0, store, queue, log, backup, editor, questions, priming, batch, ai: parts?.ai ?? { provider: "ollama", model: "test-model" }, ...(parts?.notes === undefined ? {} : { notes: parts.notes }), ...(parts?.extraction === undefined ? {} : { extraction: parts.extraction }), ...(parts?.apply === undefined ? {} : { apply: parts.apply }), ...(parts?.pictures === undefined ? {} : { pictures: parts.pictures }), ...(parts?.catalog === undefined ? {} : { catalog: parts.catalog }), ...(parts?.settings === undefined ? {} : { settings: parts.settings }), ...(parts?.questionTypes === undefined ? {} : { questionTypes: parts.questionTypes }), ...(parts?.settingsPreview === undefined ? {} : { settingsPreview: parts.settingsPreview }) }) };
 }
 
 /** An editor that accepts every edit and records nothing. */
@@ -1374,3 +1374,56 @@ test("the question types path is read-only: a PUT is not an endpoint", async () 
     }
   });
 });
+
+const PREVIEW_ANSWER = { sooner: 2, later: 1, same: 5, dueNow: { before: 3, after: 4 } };
+
+test("POST /api/settings/preview answers the counts and passes the change on", async () => {
+  await withTreeDir(async (root) => {
+    const seen: unknown[] = [];
+    const { server } = buildStack(root, { settingsPreview: { preview: async (change) => (seen.push(change), { ok: true as const, preview: PREVIEW_ANSWER }) } });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/settings/preview", server.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ retentionHigh: 94 }) });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), PREVIEW_ANSWER);
+      assert.deepEqual(seen, [{ retentionHigh: 94 }]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/settings/preview answers 400 with a message per field for a bad change", async () => {
+  await withTreeDir(async (root) => {
+    const { server } = buildStack(root, { settingsPreview: { preview: async () => ({ ok: false as const, errors: { retentionHigh: "too high" } }) } });
+    try {
+      await server.ready;
+      const res = await fetch(new URL("/api/settings/preview", server.url), { method: "POST", body: "{}" });
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { error: "settings not previewed", errors: { retentionHigh: "too high" } });
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("POST /api/settings/preview answers 400 for a body that is not an object and 501 without a preview desk", async () => {
+  await withTreeDir(async (root) => {
+    const withDesk = buildStack(root, { settingsPreview: { preview: async () => ({ ok: true as const, preview: PREVIEW_ANSWER }) } });
+    try {
+      await withDesk.server.ready;
+      assert.equal((await fetch(new URL("/api/settings/preview", withDesk.server.url), { method: "POST", body: "[1]" })).status, 400);
+    } finally {
+      withDesk.server.close();
+    }
+    const without = buildStack(root);
+    try {
+      await without.server.ready;
+      assert.equal((await fetch(new URL("/api/settings/preview", without.server.url), { method: "POST", body: "{}" })).status, 501);
+      assert.equal((await fetch(new URL("/api/settings/preview", without.server.url))).status, 404);
+    } finally {
+      without.server.close();
+    }
+  });
+});
+

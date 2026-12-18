@@ -17,6 +17,7 @@ import {
   rows,
   undoRow,
 } from "./settings-model.js";
+import { PREVIEW_FAILED, previewRequest, previewText, readPreview } from "./retention-preview-model.js";
 
 /**
  * Asks the server for the settings. Returns the report, or null when the server cannot be reached
@@ -57,6 +58,32 @@ export function showSettings(host, { onBack, onOpenTypes, storage, deviceRows })
   let parts = {};
   let saveButton = /** @type {HTMLButtonElement | null} */ (null);
   let status = el("p", "settings-status");
+  let previewLine = el("p", "notice retention-preview");
+  previewLine.hidden = true;
+  /** The request that the line shows or waits for, as text. An answer for an older request is dropped. */
+  let previewKey = "";
+  let previewSeq = 0;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let previewTimer;
+
+  /** Asks the server, half a second after the last edit, how the change would move the due dates. */
+  const refreshPreview = () => {
+    const body = report === null ? null : previewRequest({ report, draft, online });
+    const key = body === null ? "" : JSON.stringify(body);
+    if (key === previewKey) return;
+    previewKey = key;
+    clearTimeout(previewTimer);
+    const mine = ++previewSeq;
+    previewLine.hidden = true;
+    if (body === null) return;
+    previewTimer = setTimeout(async () => {
+      const res = await fetch("/api/settings/preview", { method: "POST", body: JSON.stringify(body) }).catch(() => null);
+      const answer = res !== null && res.ok ? readPreview(await res.json().catch(() => null)) : null;
+      if (mine !== previewSeq) return;
+      previewLine.textContent = answer === null ? PREVIEW_FAILED : previewText(answer);
+      previewLine.hidden = false;
+    }, 500);
+  };
 
   /** Updates the rows in place, so a field that has the keyboard keeps it. */
   const paint = () => {
@@ -78,9 +105,15 @@ export function showSettings(host, { onBack, onOpenTypes, storage, deviceRows })
       part.action.textContent = undo ? "Undo" : "Reset";
     }
     if (saveButton !== null) saveButton.disabled = !canSave({ report, draft, online });
+    refreshPreview();
   };
 
   const build = () => {
+    clearTimeout(previewTimer);
+    previewSeq++;
+    previewKey = "";
+    previewLine = el("p", "notice retention-preview");
+    previewLine.hidden = true;
     const study = el("section", "settings-section");
     study.append(el("h2", "", "Study"));
     if (!online) study.append(el("p", "notice", OFFLINE_NOTE));
@@ -123,7 +156,7 @@ export function showSettings(host, { onBack, onOpenTypes, storage, deviceRows })
         row.append(label, hint, problem, action);
         study.append(row);
         parts[key] = { row, input, hint, problem, action };
-        if (key === "maxIntervalDays") study.append(el("p", "notice retention-note", RETENTION_NOTE));
+        if (key === "maxIntervalDays") study.append(el("p", "notice retention-note", RETENTION_NOTE), previewLine);
       }
       saveButton = /** @type {HTMLButtonElement} */ (el("button", "save", "Save"));
       saveButton.type = "button";

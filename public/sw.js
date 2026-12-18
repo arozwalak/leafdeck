@@ -1,10 +1,10 @@
 // The cache holds the shell so the app starts without a network.
 // The network answers first, so edits reach the phone; the cache answers offline.
 // API calls always go to the network; paths of a login proxy in front of the app pass through.
-const CACHE = "leafdeck-20";
+const CACHE = "leafdeck-21";
 // The pictures of the offline batch live in their own cache: the page fills it, the worker only reads it.
 const PICTURES = "leafdeck-pictures";
-const SHELL = ["./", "style.css", "app.js", "review-session.js", "dom.js", "editor.js", "extra-allowance.js", "quiz-shape.js", "priming-view.js", "tree-view.js", "app-update.js", "extract-model.js", "extract-screen.js", "picture-view.js", "picture-store.js", "picture-dom.js", "settings-model.js", "settings-screen.js", "question-types-model.js", "question-types-screen.js", "outbox.js", "offline-session.js", "offline-store.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const SHELL = ["./", "style.css", "app.js", "review-session.js", "dom.js", "editor.js", "extra-allowance.js", "quiz-shape.js", "priming-view.js", "tree-view.js", "app-update.js", "extract-model.js", "extract-screen.js", "picture-view.js", "picture-store.js", "picture-dom.js", "settings-model.js", "retention-preview-model.js", "settings-screen.js", "question-types-model.js", "question-types-screen.js", "outbox.js", "offline-session.js", "offline-store.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
